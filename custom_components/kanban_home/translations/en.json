@@ -6,9 +6,9 @@
   "options": {
     "step": {"init": {
       "title": "Kanban Home",
-      "description": "Choose a Companion App phone for each person to receive scheduled reminders. Off disables alerts for that person. Times use Home Assistant's time zone.",
+      "description": "Choose a Companion App phone for each person. In the summary field below each phone, enter a daily time such as 08:00 or leave it off. Times use Home Assistant's time zone. Setting the phone to off disables all alerts for that person.",
       "data": {"sidebar_title": "Sidebar name", "notify_assignment": "Also notify on new assignments"}
     }},
-    "error": {"empty_title": "Enter a sidebar name."}
+    "error": {"empty_title": "Enter a sidebar name.", "invalid_summary_time": "Enter a 24-hour time (HH:MM) or off."}
   }
 }

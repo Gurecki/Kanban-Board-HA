@@ -1,3 +1,5 @@
+from re import fullmatch
+
 try:
     import probatio as schema
 except ImportError:
@@ -30,12 +32,18 @@ class KanbanOptionsFlow(OptionsFlowWithReload):
         errors = {}
         if user_input is not None:
             title = user_input[CONF_SIDEBAR_TITLE].strip()
-            if title:
-                options = {**user_input, CONF_SIDEBAR_TITLE: title}
+            if not title:
+                errors[CONF_SIDEBAR_TITLE] = "empty_title"
+            options = {**user_input, CONF_SIDEBAR_TITLE: title}
+            for key, value in user_input.items():
+                if key.startswith('summary_person.'):
+                    options[key] = value.strip().lower()
+                    if not fullmatch(r'off|(?:[01][0-9]|2[0-3]):[0-5][0-9]', options[key]):
+                        errors[key] = 'invalid_summary_time'
+            if not errors:
                 return self.async_create_entry(title="", data=options)
-            errors[CONF_SIDEBAR_TITLE] = "empty_title"
 
-        options = self.config_entry.options
+        options = user_input if user_input is not None else self.config_entry.options
         current = options.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE)
         fields = {
             schema.Required(CONF_SIDEBAR_TITLE, default=current): str,
@@ -49,6 +57,8 @@ class KanbanOptionsFlow(OptionsFlowWithReload):
             selected = options.get(person, "off")
             choices = ["off", *sorted(phones | ({selected} if selected != "off" else set()))]
             fields[schema.Required(person, default=selected)] = schema.In(choices)
+            summary = f'summary_{person}'
+            fields[schema.Required(summary, default=options.get(summary, 'off'))] = str
         return self.async_show_form(
             step_id="init",
             data_schema=schema.Schema(fields),

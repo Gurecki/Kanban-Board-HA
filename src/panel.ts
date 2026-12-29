@@ -85,7 +85,7 @@ class KanbanHome extends LitElement {
   private sorters: Sortable[] = [];
   private cancelPress?: () => void;
   private skipTaskClick = false;
-  private filter = '';
+  private filter = new URLSearchParams(location.search).get('person') ?? '';
   private revealed = '';
   private stopWatching?: () => void;
   private pendingRevision = -1;
@@ -108,6 +108,7 @@ class KanbanHome extends LitElement {
   set hass(value: Hass) {
     const previous = this.api;
     this.api = value;
+    if (!previous && (!this.filter.startsWith('person.') || !value.states[this.filter])) this.filter = '';
     if (this.isConnected && (!previous || previous.connection !== value.connection)) this.watch();
     if (previous && (previous.user?.id !== value.user?.id || Object.keys(value.states).length !== Object.keys(previous.states).length ||
       Object.keys(value.states).some(key => key.startsWith('person.') && value.states[key] !== previous.states[key]))) this.requestUpdate();

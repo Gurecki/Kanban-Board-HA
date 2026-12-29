@@ -54,8 +54,6 @@ class Notifications:
         return {phone for phone in phones if phone.startswith("mobile_app_")}
 
     async def send(self, phone, board, task, title):
-        if not self.hass.services.has_service("notify", phone):
-            return False
         url = "/kanban-home?" + urlencode({"board": board["id"]})
         token = uuid4().hex
         actions = []
@@ -65,17 +63,52 @@ class Notifications:
             {"action": f"KANBAN_SNOOZE:{token}", "title": "Snooze 15 min"},
             {"action": "URI", "title": "Open", "uri": url},
         ])
+        if not await self.deliver(phone, title, f'{board["name"]}: {task["name"]}', url, actions):
+            return False
+        self.actions[token] = (task["id"], phone, time() + 86400)
+        return True
+
+    async def deliver(self, phone, title, message, url, actions):
+        if not self.hass.services.has_service("notify", phone):
+            return False
         try:
             await self.hass.services.async_call("notify", phone, {
                 "title": title,
-                "message": f'{board["name"]}: {task["name"]}',
+                "message": message,
                 "data": {"url": url, "clickAction": url, "actions": actions},
             }, blocking=True)
         except Exception:
             LOGGER.exception("Unable to send Kanban notification to %s", phone)
             return False
-        self.actions[token] = (task["id"], phone, time() + 86400)
         return True
+
+    async def daily_summaries(self, rows, today, clock, sent):
+        for person, phone in self.options.items():
+            if not person.startswith('person.') or not phone.startswith('mobile_app_'):
+                continue
+            schedule = self.options.get(f'summary_{person}', 'off')
+            key = f'summary:{person}'
+            if schedule == 'off' or schedule > clock or key in sent:
+                continue
+            assigned = [(board, task) for board, column, task in rows.values()
+                        if not completed(column) and person in task['people']]
+            if not assigned:
+                sent[key] = today
+                continue
+            assigned.sort(key=lambda row: (row[1]['due'] or 'z', ('High', 'Medium', 'Low').index(row[1]['priority'])))
+            overdue = sum(0 < len(task['due']) and task['due'] < today for _, task in assigned)
+            due = sum(task['due'] == today for _, task in assigned)
+            lines = [f'{len(assigned)} open, {overdue} overdue, {due} due today']
+            for board, task in assigned[:5]:
+                date = task['due'] or 'No date'
+                lines.append(f"{date} | {board['name'][:30]}: {task['name'][:80]}")
+            if len(assigned) > 5:
+                lines.append(f'+{len(assigned) - 5} more')
+            state = self.hass.states.get(person)
+            name = state.name if state else person
+            url = '/kanban-home?' + urlencode({'board': assigned[0][0]['id'], 'person': person})
+            if await self.deliver(phone, f'Daily summary: {name}', '\n'.join(lines), url, []):
+                sent[key] = today
 
     def changed(self, previous, boards):
         before = tasks_by_id(previous)
@@ -127,6 +160,7 @@ class Notifications:
                     if await self.send(phone, board, task, "Snoozed task"):
                         self.snoozed.pop((key, phone), None)
             sent = {key: value for key, value in self.sent.items() if value.startswith(today)}
+            await self.daily_summaries(rows, today, now.strftime('%H:%M'), sent)
             for board, column, task in rows.values():
                 reminder = task.get("reminder")
                 if (completed(column) or task["due"] != today or not reminder

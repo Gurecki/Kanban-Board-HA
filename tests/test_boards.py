@@ -107,6 +107,38 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         await alerts.check(datetime(2027, 1, 4, 10), self.view)
         self.assertEqual(notify.await_count, 2)
 
+    async def test_daily_summary(self):
+        alerts = self.view.notifications
+        alerts.options = {'person.alex': 'mobile_app_alex', 'person.sam': 'mobile_app_sam',
+                          'summary_person.alex': '08:15'}
+        self.hass.states.get.return_value.name = 'Alex'
+        task = self.columns[0]['tasks'][0]
+        self.columns[2]['tasks'].append(dict(task, id='finished', name='Finished'))
+        self.columns[0]['tasks'].append(dict(task, id='other', name='Other', people=['person.sam']))
+        self.data['boards'].append(dict(id='garden', name='Garden', color='mint', columns=[dict(
+            id='outside', name='Open', tasks=[dict(task, id='late', name='Water', due='2027-01-03')])]))
+        await self.post()
+        notify = self.hass.services.async_call
+        await alerts.check(datetime(2027, 1, 4, 8, 14), self.view)
+        notify.assert_not_awaited()
+        self.hass.services.has_service.return_value = False
+        await alerts.check(datetime(2027, 1, 4, 8, 15), self.view)
+        notify.assert_not_awaited()
+        self.hass.services.has_service.return_value = True
+        await alerts.check(datetime(2027, 1, 4, 8, 16), self.view)
+        notify.assert_awaited_once()
+        self.assertEqual(notify.await_args.args[:2], ('notify', 'mobile_app_alex'))
+        payload = notify.await_args.args[2]
+        self.assertEqual(payload['title'], 'Daily summary: Alex')
+        self.assertEqual(payload['message'].splitlines(), ['2 open, 1 overdue, 1 due today',
+                         '2027-01-03 | Garden: Water', '2027-01-04 | Household: Paint'])
+        self.assertIn('person=person.alex', payload['data']['url'])
+        alerts.sent = deepcopy(self.reminders.async_save.await_args.args[0])
+        await alerts.check(datetime(2027, 1, 4, 12), self.view)
+        notify.assert_awaited_once()
+        await alerts.check(datetime(2027, 1, 5, 8, 15), self.view)
+        self.assertEqual(notify.await_count, 2)
+
     async def test_phone_actions(self):
         alerts = self.view.notifications
         alerts.options = {'person.alex': 'mobile_app_alex', 'notify_assignment': True}

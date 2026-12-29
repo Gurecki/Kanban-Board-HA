@@ -49,6 +49,14 @@ Notifications include board and task titles, which may appear on the lock screen
 
 Expand a notification for **Done**, **Snooze 15 min** and **Open**. Done moves the task to the first completed column and is only offered when one exists. Snooze sends a follow-up on the next minute check after 15 minutes, without changing the task's due date. Open takes you to the board. Done and Snooze are single-use alternatives per notification, expire after 24 hours and require the task to still be open and assigned to the phone. Pending buttons and snoozes are cleared on integration reload or restart. Regular due-date reminders survive restarts.
 
+## Daily summaries
+
+In **Settings > Devices & services > Kanban Home > Configure**, choose a Companion App phone for each person who wants a summary. In the summary field below their phone, enter a 24-hour time such as `08:00` in Home Assistant's time zone. Enter `off` (the default) to disable just that person's summary. Assignment alerts and task reminders are independent.
+
+Each summary counts open, overdue and due-today assignments across all boards, including shared tasks. It lists up to five tasks by earliest due date, then highest priority, with undated tasks last. Tap the notification to open the first listed board filtered to the recipient. No notification is sent if there are no open tasks at the daily check.
+
+The scheduler checks every minute and catches up after the chosen time on the same day. Unavailable phones are retried. Successful delivery to the notification service is recorded per person and date to avoid duplicates after a restart.
+
 ## Recurring tasks
 
 Set a due date and **Repeat** to Daily, Weekly or Monthly. Moving the task from an open column into a completed column keeps the completed task and creates one new task in the source column with the same assignees and reminder. Dates advance from the previous due date, clamping to the last day of shorter months. Existing columns named Done count as completed by default. Edit a column to change **Completed column**. Completed tasks are excluded from reminders and the dashboard card.
