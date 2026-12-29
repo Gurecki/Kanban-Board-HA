@@ -12,6 +12,10 @@ The first installation starts with an empty Household board. All authenticated H
 
 Use Refresh to see other users' changes. Saves update the entire board collection. If another session has saved first, the outdated write is rejected. Note any unsaved edits, close the dialog, refresh and reapply them. Phase 1 does not send reminders or automate tasks.
 
+## Sidebar name
+
+Go to **Settings > Devices & services > Kanban Home > Configure**, edit **Sidebar name**, and submit. This changes the sidebar label for all users without renaming boards or changing the panel URL. Enter `Kanban Home` to restore the default.
+
 ## Development
 
 Use Node 22.12+ and Python 3.11+. The preview uses sample data and browser local storage, not your Home Assistant instance.

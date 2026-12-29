@@ -2,5 +2,9 @@
   "config": {
     "step": {"user": {"title": "Kanban Home", "description": "Add a shared Kanban panel for all Home Assistant users?"}},
     "abort": {"already_configured": "Kanban Home is already configured."}
+  },
+  "options": {
+    "step": {"init": {"title": "Kanban Home", "data": {"sidebar_title": "Sidebar name"}}},
+    "error": {"empty_title": "Enter a sidebar name."}
   }
 }

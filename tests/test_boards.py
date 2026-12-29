@@ -28,7 +28,9 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             from custom_components import kanban_home
             self.integration = kanban_home
         await self.integration.async_setup(self.hass, {})
-        await self.integration.async_setup_entry(self.hass, None)
+        self.entry = Mock(options={})
+        self.register_panel = components.panel_custom.async_register_panel
+        await self.integration.async_setup_entry(self.hass, self.entry)
         self.view = self.hass.data['kanban_home']
         self.data = deepcopy((await self.view.get(None))[1])
         self.columns = self.data['boards'][0]['columns']
@@ -46,9 +48,13 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved, {**self.data, 'revision': 1})
         self.store.async_save.assert_awaited_with(saved)
         self.store.async_load.return_value = deepcopy(saved)
-        await self.integration.async_unload_entry(self.hass, None)
+        self.assertEqual(self.register_panel.await_args.kwargs['sidebar_title'], 'Kanban Home')
+        self.entry.options = {'sidebar_title': 'Family tasks'}
+        await self.integration.async_unload_entry(self.hass, self.entry)
         self.assertEqual((await self.view.get(None))[0], 503)
-        await self.integration.async_setup_entry(self.hass, None)
+        await self.integration.async_setup_entry(self.hass, self.entry)
+        self.assertEqual(self.register_panel.await_args.kwargs['sidebar_title'], 'Family tasks')
+        self.assertEqual(self.register_panel.await_args.kwargs['frontend_url_path'], 'kanban-home')
         self.assertEqual(await self.view.get(None), (200, saved))
 
     async def test_concurrent_writes(self):

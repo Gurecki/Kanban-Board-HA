@@ -9,6 +9,8 @@ from homeassistant.helpers.storage import Store
 from .model import initial_state, validate
 
 DOMAIN = "kanban_home"
+CONF_SIDEBAR_TITLE = "sidebar_title"
+DEFAULT_SIDEBAR_TITLE = "Kanban Home"
 PANEL = "kanban-home"
 SCRIPT = "/kanban_home/panel.js"
 
@@ -73,7 +75,8 @@ async def async_setup_entry(hass, entry):
         view.state = state
     await panel_custom.async_register_panel(
         hass, frontend_url_path=PANEL, webcomponent_name=PANEL,
-        sidebar_title="Kanban Home", sidebar_icon="mdi:view-column-outline",
+        sidebar_title=entry.options.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE),
+        sidebar_icon="mdi:view-column-outline",
         module_url=SCRIPT,
     )
     return True
