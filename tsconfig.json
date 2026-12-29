@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler",
+    "strict": true, "rootDir": "src", "outDir": "dist", "skipLibCheck": true,
+    "useDefineForClassFields": false
+  },
+  "include": ["src"]
+}

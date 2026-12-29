@@ -1,0 +1,234 @@
+import { LitElement, html, nothing } from 'lit';
+import { keyed } from 'lit/directives/keyed.js';
+import { CalendarDays, ChevronDown, Columns3, GripVertical, Menu, Pencil, Plus, RefreshCw, Trash2, X, type IconNode } from 'lucide';
+import Sortable from 'sortablejs';
+import { styles } from './styles';
+
+type Named = { id: string; name: string };
+type Task = Named & { description: string; priority: string; due: string; people: string[] };
+type Column = Named & { tasks: Task[] };
+type Board = Named & { color: string; columns: Column[] };
+type Snapshot = { revision: number; boards: Board[] };
+type Hass = {
+  states: Record<string, { attributes: { friendly_name?: string; entity_picture?: string } }>;
+  callApi(method: string, path: string, data?: Snapshot): Promise<Snapshot>;
+};
+type Editor = { kind: 'board' | 'column' | 'task'; item?: Board | Column | Task; column?: Column };
+const colors = ['teal', 'blue', 'rose', 'gold', 'neutral'];
+const id = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+const icon = (nodes: IconNode) => {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  element.setAttribute('viewBox', '0 0 24 24');
+  element.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of nodes) {
+    const child = document.createElementNS(element.namespaceURI, tag);
+    for (const [key, value] of Object.entries(attrs)) child.setAttribute(key, String(value));
+    element.append(child);
+  }
+  return element;
+};
+const endpoint = 'kanban_home/boards';
+
+class KanbanHome extends LitElement {
+  static styles = styles;
+  static properties = { narrow: {}, snapshot: { state: true }, selected: { state: true },
+    editor: { state: true }, error: { state: true }, busy: { state: true }, redraw: { state: true } };
+  narrow = false;
+  private api!: Hass;
+  private snapshot?: Snapshot;
+  private selected = '';
+  private editor?: Editor;
+  private error = '';
+  private busy = false;
+  private redraw = 0;
+  private sorters: Sortable[] = [];
+
+  set hass(value: Hass) {
+    const previous = this.api;
+    this.api = value;
+    if (!previous) void this.refresh();
+    else if (Object.keys(value.states).some(key => key.startsWith('person.') && value.states[key] !== previous.states[key])) this.requestUpdate();
+  }
+
+  private get board() {
+    return this.snapshot?.boards.find(board => board.id === this.selected) ?? this.snapshot?.boards[0];
+  }
+
+  private async refresh() {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      this.snapshot = await this.api.callApi('GET', endpoint);
+      this.error = '';
+    } catch { this.error = 'Could not load boards. Check your connection and refresh.'; }
+    finally { this.busy = false; }
+  }
+
+  private async save(change: (boards: Board[], board: Board) => void, select?: string) {
+    if (this.busy || !this.snapshot) return;
+    const next = structuredClone(this.snapshot);
+    change(next.boards, next.boards.find(board => board.id === this.board?.id)!);
+    this.busy = true;
+    try {
+      this.snapshot = await this.api.callApi('POST', endpoint, next);
+      if (select) this.selected = select;
+      this.editor = undefined;
+      this.error = '';
+    } catch {
+      this.redraw++;
+      this.error = 'Save failed. Another device may have made changes. Close the editor and refresh before retrying.';
+    } finally { this.busy = false; }
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this.redraw++;
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.clearSorters();
+  }
+
+  private clearSorters() {
+    this.sorters.splice(0).forEach(sorter => sorter.destroy());
+  }
+
+  protected updated(changed: Map<PropertyKey, unknown>) {
+    if (this.editor && changed.has('editor')) this.renderRoot.querySelector('dialog')?.showModal();
+    if (['snapshot', 'selected', 'redraw'].some(key => changed.has(key))) {
+      this.clearSorters();
+      const lanes = this.renderRoot.querySelector<HTMLElement>('.lanes');
+      if (!lanes) return;
+      const options = { animation: 150, delayOnTouchOnly: true, delay: 180, touchStartThreshold: 5 };
+      this.sorters.push(new Sortable(lanes, { ...options, handle: '.grip', draggable: 'section',
+        onEnd: event => this.move(event, true) }));
+      lanes.querySelectorAll<HTMLElement>('.tasks').forEach(list => {
+        this.sorters.push(new Sortable(list, { ...options, group: 'tasks', draggable: '.task',
+          onEnd: event => this.move(event, false) }));
+      });
+    }
+    this.sorters.forEach(sorter => sorter.option('disabled', this.busy));
+  }
+
+  private move(event: Sortable.SortableEvent, columns: boolean) {
+    const { oldDraggableIndex: from, newDraggableIndex: to } = event;
+    if (from == null || to == null || (from === to && event.from === event.to)) return;
+    const source = event.from.dataset.id;
+    const target = event.to.dataset.id;
+    void this.save((_, board) => {
+      if (columns) board.columns.splice(to, 0, ...board.columns.splice(from, 1));
+      else {
+        const tasks = (key?: string) => board.columns.find(column => column.id === key)!.tasks;
+        tasks(target).splice(to, 0, ...tasks(source).splice(from, 1));
+      }
+    });
+  }
+
+  private submit(event: SubmitEvent) {
+    event.preventDefault();
+    const form = new FormData(event.target as HTMLFormElement);
+    const field = (key: string) => String(form.get(key) ?? '').trim();
+    const { kind, item, column } = this.editor!;
+    const entry = { id: item?.id ?? id(), name: field('name') };
+    void this.save((boards, board) => {
+      if (kind === 'board') {
+        const details = { ...entry, color: field('color') };
+        if (item) Object.assign(board, details);
+        else boards.push({ ...details, columns: ['To do', 'In progress', 'Done'].map(name => ({ id: id(), name, tasks: [] })) });
+      } else if (kind === 'column') {
+        if (item) Object.assign(board.columns.find(current => current.id === item.id)!, entry);
+        else board.columns.push({ ...entry, tasks: [] });
+      } else {
+        const task = { ...entry, description: field('description'), priority: field('priority'),
+          due: field('due'), people: form.getAll('people').map(String) };
+        const target = board.columns.find(current => current.id === field('column'))!;
+        if (item && target.id === column?.id) target.tasks[target.tasks.findIndex(current => current.id === item.id)] = task;
+        else {
+          if (item) {
+            const source = board.columns.find(current => current.id === column?.id)!;
+            source.tasks = source.tasks.filter(current => current.id !== item.id);
+          }
+          target.tasks.push(task);
+        }
+      }
+    }, kind === 'board' ? entry.id : undefined);
+  }
+
+  private deleteItem() {
+    const { kind, item, column } = this.editor!;
+    if (!confirm(`Delete ${kind} "${item!.name}"${kind === 'task' ? '' : ' and everything in it'}? This cannot be undone.`)) return;
+    void this.save((boards, board) => {
+      const drop = (items: Named[]) => items.splice(items.findIndex(current => current.id === item!.id), 1);
+      if (kind === 'board') drop(boards);
+      else if (kind === 'column') drop(board.columns);
+      else drop(board.columns.find(current => current.id === column?.id)!.tasks);
+    });
+  }
+
+  private person(key: string) { return this.api.states[key]?.attributes.friendly_name ?? key; }
+
+  private dialog({ kind, item, column }: Editor) {
+    const task = item as Task | undefined;
+    const people = new Set([...Object.keys(this.api.states).filter(key => key.startsWith('person.')), ...(task?.people ?? [])]);
+    const title = `${item ? 'Edit' : 'New'} ${kind}`;
+    return html`<dialog aria-label=${title} @cancel=${(event: Event) => { event.preventDefault(); if (!this.busy) this.editor = undefined; }}>
+      <form @submit=${this.submit}>
+        <header><h2>${title}</h2><button type="button" title="Close" ?disabled=${this.busy} @click=${() => this.editor = undefined}>${icon(X)}</button></header>
+        <label>${kind === 'task' ? 'Title' : 'Name'}<input autofocus required pattern=".*\\S.*" maxlength="150" name="name" .value=${item?.name ?? ''}></label>
+        ${kind === 'board' ? html`<fieldset><legend>Background</legend>${colors.map(color => html`<input type="radio" title=${color} aria-label=${color} name="color" value=${color} class=${color} .checked=${color === ((item as Board)?.color ?? 'teal')}>`)}</fieldset>` : nothing}
+        ${kind === 'task' ? html`
+          <label>Description<textarea rows="3" maxlength="10000" name="description" .value=${task?.description ?? ''}></textarea></label>
+          <label>Column<select name="column">${this.board!.columns.map(current => html`<option value=${current.id} ?selected=${current.id === column?.id}>${current.name}</option>`)}</select></label>
+          <div class="pair"><label>Priority<select name="priority">${['Low','Medium','High'].map(level => html`<option ?selected=${level === (task?.priority ?? 'Medium')}>${level}</option>`)}</select></label>
+          <label>Due date<input type="date" name="due" .value=${task?.due ?? ''}></label></div>
+          <fieldset><legend>Assigned to</legend>${people.size ? [...people].map(key => html`<label class="person"><input type="checkbox" name="people" value=${key} .checked=${task?.people.includes(key) ?? false}>${this.person(key)}</label>`) : 'No Home Assistant persons found.'}</fieldset>` : nothing}
+        ${this.notice()}
+        <footer>${item ? html`<button type="button" title=${`Delete ${kind}`} class="danger" ?disabled=${this.busy} @click=${this.deleteItem}>${icon(Trash2)}</button>` : nothing}
+        <button class="primary" ?disabled=${this.busy}>${this.busy ? 'Saving...' : item ? 'Save changes' : `Create ${kind}`}</button></footer>
+      </form></dialog>`;
+  }
+
+  private notice() { return this.error ? html`<div role="alert">${this.error}</div>` : nothing; }
+
+  private card(task: Task, column: Column) {
+    const due = new Date(`${task.due}T00:00:00`);
+    return html`<button class="task" @click=${() => this.editor = {kind:'task', item:task, column}}>
+      <span class=${`priority ${task.priority}`}>${task.priority}</span>
+      <strong>${task.name}</strong>${task.description ? html`<span class="description">${task.description}</span>` : nothing}
+      ${task.due || task.people.length ? html`<footer>${task.due ? html`<time class=${due.getTime() < new Date().setHours(0,0,0,0) ? 'danger' : ''} datetime=${task.due}>${icon(CalendarDays)}${due.toLocaleDateString(undefined, {month:'short',day:'numeric',year: due.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined})}</time>` : nothing}
+      <span class="faces" title=${task.people.map(key => this.person(key)).join(', ')}>${task.people.slice(0,3).map(key => {
+        const picture = this.api.states[key]?.attributes.entity_picture;
+        const name = this.person(key);
+        return picture ? html`<img alt=${name} src=${picture}>` : html`<span aria-label=${name}>${name.split(' ').map(word => word[0]).join('').slice(0,2)}</span>`;
+      })}${task.people.length > 3 ? `+${task.people.length - 3}` : nothing}</span></footer>` : nothing}
+    </button>`;
+  }
+
+  render() {
+    const board = this.board;
+    return html`<main class=${board?.color ?? 'neutral'}>
+      <header class="bar">
+        ${this.narrow ? html`<button title="Menu" @click=${() => this.dispatchEvent(new CustomEvent('hass-toggle-menu', {bubbles:true, composed:true}))}>${icon(Menu)}</button>` : nothing}
+        <b>${icon(Columns3)} Kanban Home</b>
+        <button title="Refresh boards" ?disabled=${this.busy} @click=${this.refresh}>${icon(RefreshCw)}</button>
+        <button ?disabled=${!this.snapshot || this.busy} @click=${() => this.editor = {kind:'board'}}>${icon(Plus)} New board</button>
+      </header>
+      ${!this.editor ? this.notice() : nothing}
+      ${board ? html`<div class="tools" ?inert=${this.busy}>
+        <label class="switch"><strong>${board.name}</strong>${icon(ChevronDown)}<select aria-label="Board" @change=${(event: Event) => this.selected = (event.target as HTMLSelectElement).value}>${this.snapshot!.boards.map(current => html`<option value=${current.id} ?selected=${current === board}>${current.name}</option>`)}</select></label>
+        <button title="Edit board" @click=${() => this.editor = {kind:'board', item:board}}>${icon(Pencil)}</button>
+        <button class="primary" @click=${() => this.editor = {kind:'column'}}>${icon(Plus)} Add column</button>
+      </div>
+      <div class="scroll" ?inert=${this.busy}>${keyed(`${board.id}:${this.snapshot!.revision}:${this.redraw}`, html`<div class="lanes">
+        ${board.columns.map(column => html`<section><header><span class="grip" title="Drag column">${icon(GripVertical)}</span><i></i><h3>${column.name}</h3><small>${column.tasks.length}</small>
+          <button title="Edit column" @click=${() => this.editor = {kind:'column', item:column}}>${icon(Pencil)}</button></header>
+          <div class="tasks" data-id=${column.id}>${column.tasks.map(task => this.card(task, column))}</div>
+          <button class="add" @click=${() => this.editor = {kind:'task', column}}>${icon(Plus)} Add task</button>
+        </section>`)}</div>`)}</div>` : html`<p>${this.snapshot ? 'No boards yet' : this.error ? '' : 'Loading boards...'}</p>`}
+      ${this.editor ? this.dialog(this.editor) : nothing}
+    </main>`;
+  }
+}
+
+if (!customElements.get('kanban-home')) customElements.define('kanban-home', KanbanHome);

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanban Home | Local preview</title>
+<style>
+  body { margin:0; height:100dvh; color-scheme:light dark }
+  @media(prefers-color-scheme:dark) {
+    body { --primary-background-color:#15191c; --card-background-color:#242a2c; --primary-text-color:#f6f8f8; --secondary-text-color:#bac6c8; --divider-color:#394245; --error-color:#ff9494 }
+  }
+</style>
+<kanban-home></kanban-home>
+<script type="module">
+  import './custom_components/kanban_home/panel.js';
+  const key = 'kanban-home-preview';
+  const task = (name, description, priority, days, ...people) => {
+    const due = new Date();
+    due.setDate(due.getDate() + days);
+    return { id: crypto.randomUUID(), name, description, priority, people: people.map(person => `person.${person}`), due: due.toLocaleDateString('sv-SE') };
+  };
+  const initial = {revision: 0, boards: [{id:'home', name:'Household', color:'teal', columns:[
+    {id:'todo',name:'To do',tasks:[
+      task('Replace the water filter','Check the model number under the sink before ordering.', 'High', 1, 'alex'),
+      task('Plan weekend meals','', 'Medium', 3, 'sam', 'alex'),
+      task('Sort the hallway closet','Set aside a box for donations.', 'Low', 7, 'jamie')
+    ]},
+    {id:'doing', name:'In progress', tasks:[
+      task('Paint the guest room','Second coat on the window wall, then remove the tape.', 'Medium', 2, 'jamie','sam'),
+      task('Book boiler service','Waiting for a call back.', 'High', 1, 'alex')
+    ]},
+    {id:'done',name:'Done',tasks:[task('Set up garden lights','Evening schedule runs from sunset to 11 pm.', 'Low', 0, 'sam')]}
+  ]}]};
+  const panel = document.querySelector('kanban-home');
+  panel.hass = {
+    states: Object.fromEntries(['Alex Reed','Sam Lee','Jamie Cox'].map(name => [`person.${name.split(' ')[0].toLowerCase()}`, {attributes:{friendly_name:name}}])),
+    async callApi(method, path, data) {
+      const current = JSON.parse(localStorage.getItem(key)) ?? initial;
+      if (method === 'GET') return current;
+      if (data.revision !== current.revision) throw new Error('Conflict');
+      data.revision++;
+      localStorage.setItem(key, JSON.stringify(data));
+      return data;
+    }
+  };
+</script>
+</html>
