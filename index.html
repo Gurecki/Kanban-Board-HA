@@ -32,11 +32,34 @@
   ]}]};
   const panel = document.querySelector('kanban-home');
   panel.hass = {
-    states: Object.fromEntries(['Alex Reed','Sam Lee','Jamie Cox'].map(name => [`person.${name.split(' ')[0].toLowerCase()}`, {attributes:{friendly_name:name}}])),
+    user: {id:'alex'},
+    states: Object.fromEntries(['Alex Reed','Sam Lee','Jamie Cox'].map(name => [`person.${name.split(' ')[0].toLowerCase()}`, {attributes:{friendly_name:name,user_id:name.split(' ')[0].toLowerCase()}}])),
+    connection: {
+      async subscribeEvents(callback) {
+        const listener = event => {
+          if (event.key === key && event.newValue) callback({data:JSON.parse(event.newValue)});
+        };
+        window.addEventListener('storage', listener);
+        return () => window.removeEventListener('storage', listener);
+      }
+    },
     async callApi(method, path, data) {
       const current = JSON.parse(localStorage.getItem(key)) ?? initial;
       if (method === 'GET') return current;
       if (data.revision !== current.revision) throw new Error('Conflict');
+      const tasks = snapshot => snapshot.boards.flatMap(board => board.columns.flatMap(column =>
+        column.tasks.map(task => ({board,column,task}))));
+      const previous = new Map(tasks(current).map(row => [row.task.id,row]));
+      data.activity = current.activity ?? [];
+      for (const {board,column,task} of tasks(data)) {
+        const old = previous.get(task.id);
+        const done = column.done ?? column.name.toLowerCase() === 'done';
+        const action = !old ? 'created' : old.column.id !== column.id ? (done ? 'completed' : 'moved') :
+          JSON.stringify(task) !== JSON.stringify(old.task) ? 'edited' : '';
+        if (action) data.activity.unshift({actor:'Alex Reed', action, at:new Date().toISOString(),
+          board:board.id, task:task.id, name:task.name, column:column.name});
+      }
+      data.activity = data.activity.slice(0,500);
       data.revision++;
       localStorage.setItem(key, JSON.stringify(data));
       return data;

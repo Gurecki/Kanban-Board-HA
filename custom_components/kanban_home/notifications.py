@@ -1,6 +1,8 @@
 import asyncio
 import logging
+from time import time
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from .model import completed, tasks_by_id
 
@@ -14,6 +16,38 @@ class Notifications:
         self.options = {}
         self.sent = {}
         self.lock = asyncio.Lock()
+        self.actions = {}
+        self.snoozed = {}
+
+    def reset(self):
+        self.actions.clear()
+        self.snoozed.clear()
+
+    def active(self, rows, key, phone):
+        row = rows.get(key)
+        return row and not completed(row[1]) and phone in self.targets(row[2]["people"])
+
+    async def handle_action(self, event, view):
+        action = event.data.get("action")
+        if not isinstance(action, str) or not action.startswith("KANBAN_"):
+            return
+        command, _, token = action.partition(":")
+        if command not in ("KANBAN_DONE", "KANBAN_SNOOZE"):
+            return
+        async with view.lock:
+            pending = self.actions.get(token)
+            if not pending or view.state is None:
+                return
+            key, phone, expires = pending
+            rows = tasks_by_id(view.state["boards"])
+            if expires <= time() or not self.active(rows, key, phone):
+                self.actions.pop(token, None)
+                return
+            if command == "KANBAN_SNOOZE":
+                self.snoozed[key, phone] = time() + 900
+            else:
+                await view.complete(key, event)
+            self.actions.pop(token, None)
 
     def targets(self, people):
         phones = {self.options.get(person, "") for person in people}
@@ -23,20 +57,35 @@ class Notifications:
         if not self.hass.services.has_service("notify", phone):
             return False
         url = "/kanban-home?" + urlencode({"board": board["id"]})
+        token = uuid4().hex
+        actions = []
+        if any(completed(column) for column in board["columns"]):
+            actions.append({"action": f"KANBAN_DONE:{token}", "title": "Done"})
+        actions.extend([
+            {"action": f"KANBAN_SNOOZE:{token}", "title": "Snooze 15 min"},
+            {"action": "URI", "title": "Open", "uri": url},
+        ])
         try:
             await self.hass.services.async_call("notify", phone, {
                 "title": title,
                 "message": f'{board["name"]}: {task["name"]}',
-                "data": {"url": url, "clickAction": url},
+                "data": {"url": url, "clickAction": url, "actions": actions},
             }, blocking=True)
         except Exception:
             LOGGER.exception("Unable to send Kanban notification to %s", phone)
             return False
+        self.actions[token] = (task["id"], phone, time() + 86400)
         return True
 
     def changed(self, previous, boards):
         before = tasks_by_id(previous)
         after = tasks_by_id(boards)
+        for token, (key, phone, _) in list(self.actions.items()):
+            if not self.active(after, key, phone):
+                del self.actions[token]
+        for key, phone in list(self.snoozed):
+            if not self.active(after, key, phone):
+                del self.snoozed[key, phone]
         for key in before.keys() | after.keys():
             old = before.get(key)
             new = after.get(key)
@@ -69,8 +118,16 @@ class Notifications:
             if view.state is None:
                 return
             today = now.date().isoformat()
+            timestamp = time()
+            self.actions = {token: record for token, record in self.actions.items() if record[2] > timestamp}
+            rows = tasks_by_id(view.state["boards"])
+            for (key, phone), deadline in list(self.snoozed.items()):
+                if deadline <= timestamp and self.active(rows, key, phone):
+                    board, _, task = rows[key]
+                    if await self.send(phone, board, task, "Snoozed task"):
+                        self.snoozed.pop((key, phone), None)
             sent = {key: value for key, value in self.sent.items() if value.startswith(today)}
-            for board, column, task in tasks_by_id(view.state["boards"]).values():
+            for board, column, task in rows.values():
                 reminder = task.get("reminder")
                 if (completed(column) or task["due"] != today or not reminder
                         or reminder > now.strftime("%H:%M")):

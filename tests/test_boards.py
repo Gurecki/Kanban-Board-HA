@@ -3,7 +3,7 @@ import sys
 import unittest
 from datetime import datetime
 from copy import deepcopy
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 
 class View:
@@ -45,14 +45,35 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             description='Two coats', priority='High', people=['person.alex', 'person.sam']))
 
     async def post(self):
-        return await self.view.post(Mock(json=AsyncMock(return_value=deepcopy(self.data))))
+        request = MagicMock(json=AsyncMock(return_value=deepcopy(self.data)))
+        request.__getitem__.return_value.name = 'Alex'
+        return await self.view.post(request)
+
+    async def test_board_styles_labels_and_history(self):
+        board = self.data['boards'][0]
+        board.update(icon='garden', color='mint', background='javascript:invalid')
+        task = self.columns[0]['tasks'][0]
+        task['labels'] = [dict(name='Garden', color='lime')]
+        self.assertEqual((await self.post())[0], 400)
+        board['background'] = '/local/garden.jpg'
+        self.data['activity'] = [{'actor': 'Forged'}]
+        for revision, target in enumerate(self.columns):
+            self.data['revision'] = revision
+            if revision:
+                target['tasks'].append(self.columns[revision - 1]['tasks'].pop())
+            status, result = await self.post()
+            self.assertEqual(status, 200)
+        self.assertEqual([(row['action'], row['actor']) for row in result['activity']],
+                         [('completed', 'Alex'), ('moved', 'Alex'), ('created', 'Alex')])
 
     async def test_move_and_reload(self):
         self.columns[1]['tasks'].append(self.columns[0]['tasks'].pop())
         self.columns.reverse()
         status, saved = await self.post()
         self.assertEqual(status, 200)
-        self.assertEqual(saved, {**self.data, 'revision': 1})
+        self.assertEqual(saved['revision'], 1)
+        self.assertEqual(saved['boards'], self.data['boards'])
+        self.assertEqual(saved['activity'][0]['actor'], 'Alex')
         self.store.async_save.assert_awaited_with(saved)
         self.store.async_load.return_value = deepcopy(saved)
         self.assertEqual(self.register_panel.await_args.kwargs['sidebar_title'], 'Kanban Home')
@@ -85,6 +106,29 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         await self.integration.async_setup_entry(self.hass, self.entry)
         await alerts.check(datetime(2027, 1, 4, 10), self.view)
         self.assertEqual(notify.await_count, 2)
+
+    async def test_phone_actions(self):
+        alerts = self.view.notifications
+        alerts.options = {'person.alex': 'mobile_app_alex', 'notify_assignment': True}
+        await self.post()
+        await asyncio.gather(*self.background)
+        notify = self.hass.services.async_call
+        handler = self.hass.bus.async_listen.call_args.args[1]
+        actions = notify.await_args.args[2]['data']['actions']
+        self.assertEqual([item['title'] for item in actions], ['Done', 'Snooze 15 min', 'Open'])
+        await handler(Mock(data=actions[1]))
+        await handler(Mock(data=actions[0]))
+        self.assertEqual(self.view.state['revision'], 1)
+        await alerts.check(datetime(2027, 1, 4, 8), self.view)
+        self.assertEqual(notify.await_count, 1)
+        alerts.snoozed['task', 'mobile_app_alex'] = 0
+        await alerts.check(datetime(2027, 1, 4, 9), self.view)
+        self.assertEqual(notify.await_count, 2)
+        done = notify.await_args.args[2]['data']['actions'][0]
+        await handler(Mock(data=done))
+        await handler(Mock(data=done))
+        self.assertEqual(self.view.state['revision'], 2)
+        self.assertEqual(self.view.state['boards'][0]['columns'][2]['tasks'][0]['id'], 'task')
 
     async def test_missing_phone_retries_same_day_only(self):
         alerts = self.view.notifications
@@ -119,10 +163,24 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         columns = self.view.state['boards'][0]['columns']
         self.assertEqual(columns[0]['tasks'][0]['due'], '2028-02-29')
         self.assertEqual(columns[2]['tasks'][0]['repeat'], '')
-        self.assertIn('completed', [call.args[1]['action'] for call in self.hass.bus.async_fire.call_args_list])
+        self.assertIn('completed', [call.args[1].get('action') for call in self.hass.bus.async_fire.call_args_list])
         self.view.notifications.options = {'person.alex': 'mobile_app_alex'}
         await self.view.notifications.check(datetime(2028, 1, 31, 10), self.view)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_checklist_and_live_revision(self):
+        task = self.columns[0]['tasks'][0]
+        task.update(repeat='weekly', checklist=[{'name': 'Prep', 'done': 'yes'}])
+        self.assertEqual((await self.post())[0], 400)
+        task['checklist'][0]['done'] = True
+        self.data['revision'] = (await self.post())[1]['revision']
+        self.columns[2]['tasks'].append(self.columns[0]['tasks'].pop())
+        status, saved = await self.post()
+        self.assertEqual(status, 200)
+        columns = saved['boards'][0]['columns']
+        self.assertFalse(columns[0]['tasks'][0]['checklist'][0]['done'])
+        self.assertTrue(columns[2]['tasks'][0]['checklist'][0]['done'])
+        self.hass.bus.async_fire.assert_any_call('kanban_home_changed', {'revision': 2})
 
     async def test_concurrent_writes(self):
         results = await asyncio.gather(self.post(), self.post())

@@ -2,7 +2,32 @@
 
 A shared sidebar board for Home Assistant. Create boards with different backgrounds, rename and reorder columns, and drag tasks between them. Open a task to edit its description, priority, due date, column or assigned `person.*` entities. On touchscreens, hold before dragging or use the column selector. Columns stack vertically in panels up to 640 pixels wide. On wider screens, columns sit side by side and wrap to the next row when space runs out.
 
-Hold a task still for 750 ms until the red delete cue appears, then release to confirm or cancel deletion. A short tap opens the editor. Dragging or scrolling cancels the hold.
+On a phone, swipe right to move an open task to the first completed column. Swipe left to reveal Edit and Delete. Hold briefly before dragging. Hold still for 750 ms until the red delete cue appears, then release to confirm or cancel deletion. A short tap opens the editor. Dragging or scrolling cancels the hold.
+
+## My tasks and checklists
+
+Choose **My tasks** to see tasks assigned to your linked Home Assistant person, including shared assignments. If unavailable, link your user account to a person in **Settings > People**. Choose another person to filter by them, or **All tasks** to clear the filter. New tasks default to the selected person. Filtering does not restrict access.
+
+Open a task and choose **Add step** to add up to 100 checklist items. Check, rename or remove steps and save changes. The task shows completed steps and a progress bar. Finishing every step does not automatically move a task. Recurring copies start with all steps unchecked.
+
+## Views and customization
+
+Use the view buttons to switch between **Board**, **List**, **Calendar** and **Activity**. Collapse or expand a column with its chevron. List sorts tasks by due date. Calendar shows daily counts; select a date to open its agenda or add a task for that date. Undated tasks appear below the agenda. The person filter applies to all three task views.
+
+Edit the board to choose one of eight icons, ten colors and an optional background. For a local image, put a file in `/config/www/` and enter a path such as `/local/garden.jpg`. Home Assistant serves these files publicly, so avoid private images. An HTTPS image URL also works; each viewer's browser will contact that host. Clear the field to remove the image.
+
+Choose **Shopping**, **Cleaning**, **Garden**, **Work** or create a label with a name, color and the plus button. A task can have up to 12 labels. Custom labels in use are available on other tasks on the same board. The copy icon at the bottom of an existing task creates a new task from the current form, including assignments, checklist progress, reminders and repeats. The original stays unchanged. Assignment notifications can fire for the copy.
+
+**Activity** shows creation, edits, moves and completions from this version onward. The most recent 500 entries are stored across all boards. Entries include the Home Assistant display name when available, otherwise a source such as **Automation** or **Companion app**. History is shared, not filtered by assignee. Deleting a task does not remove its past entries; deleting the board removes its history.
+
+## Calendar export
+
+Save a task with a due date, reopen it and expand **Add to calendar**. Choose one option:
+
+- **Open in Google Calendar** opens a prefilled event for review. Save it in Google Calendar. No Home Assistant calendar setup is needed.
+- For direct creation, configure a writable [Google Calendar](https://www.home-assistant.io/integrations/google/) or [Local Calendar](https://www.home-assistant.io/integrations/local_calendar/) under **Settings > Devices & services**. Select the calendar in the task and choose **Add event**. This uses Home Assistant's `calendar.create_event` action.
+
+Both options export only the saved title and due date as a single all-day event. This is a one-time export, not two-way sync. Later edits, repeats and deletions do not update the event. Exporting again can create a duplicate.
 
 ## Install
 
@@ -12,7 +37,7 @@ Hold a task still for 750 ms until the red delete cue appears, then release to c
 
 The first installation starts with an empty Household board. All authenticated Home Assistant users can read, edit and delete all boards. Assignments are not access controls. Deleting a board or column deletes its contents. Data lives in Home Assistant's local `.storage/kanban_home` store; include it in backups. Removing the integration leaves the store intact.
 
-Use Refresh to see other users' changes or tasks created by automations. Saves update the entire board collection. If another session has saved first, the outdated write is rejected. Note any unsaved edits, close the dialog, refresh and reapply them. After updating the integration, restart Home Assistant and refresh all open clients before editing tasks.
+The panel and dashboard card listen for `kanban_home_changed` events and check for missed updates every minute. Incoming changes wait while you edit or drag. If another session saves first, an outdated save is rejected. Note your unsaved edits, close the dialog to load the latest revision, then reapply them. After updating the integration, restart Home Assistant and refresh all open clients before editing tasks.
 
 ## Phone notifications
 
@@ -21,6 +46,8 @@ Use Refresh to see other users' changes or tasks created by automations. Saves u
 3. Create an open task, assign the mapped person, set today's due date and choose a reminder time a few minutes ahead in Home Assistant's time zone. Tap the notification to open that board.
 
 Notifications include board and task titles, which may appear on the lock screen. All board editors can trigger alerts to mapped people. The server checks every minute, including when browsers are closed. Missed reminders catch up only on the due date. Successful notify calls are recorded per task, phone and scheduled time in `.storage/kanban_home_reminders`. Delivery to the device depends on the Companion App.
+
+Expand a notification for **Done**, **Snooze 15 min** and **Open**. Done moves the task to the first completed column and is only offered when one exists. Snooze sends a follow-up on the next minute check after 15 minutes, without changing the task's due date. Open takes you to the board. Done and Snooze are single-use alternatives per notification, expire after 24 hours and require the task to still be open and assigned to the phone. Pending buttons and snoozes are cleared on integration reload or restart. Regular due-date reminders survive restarts.
 
 ## Recurring tasks
 
@@ -56,7 +83,7 @@ board: Household
 overdue_only: false
 ```
 
-Only `type` is required. Omit `board` for all boards, add `person: person.alex` to filter by assignee, or set `overdue_only: true` for overdue tasks. The card refreshes every minute. Select a task to open its board.
+Only `type` is required. Omit `board` for all boards, add `person: person.alex` to filter by assignee, or set `overdue_only: true` for overdue tasks. Select a task to open its board.
 
 ## Sidebar name
 

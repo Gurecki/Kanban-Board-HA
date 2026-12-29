@@ -10,7 +10,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 
-from .model import apply_recurrence, initial_state, validate
+from .model import activity, apply_recurrence, completed, initial_state, tasks_by_id, validate
 from .notifications import Notifications
 
 DOMAIN = "kanban_home"
@@ -26,6 +26,7 @@ class BoardView(HomeAssistantView):
     requires_auth = True
 
     def __init__(self, hass):
+        self.hass = hass
         self.store = Store(hass, 1, DOMAIN)
         self.notifications = Notifications(hass, Store(hass, 1, DOMAIN + "_reminders"))
         self.state = None
@@ -51,7 +52,7 @@ class BoardView(HomeAssistantView):
             if data["revision"] != self.state["revision"]:
                 return self.json_message("Board changed", 409)
             try:
-                await self.commit(boards)
+                await self.commit(boards, request['hass_user'].name or 'Home Assistant user')
             except (ValueError, OverflowError):
                 return self.json_message("Invalid task schedule", 400)
             except Exception:
@@ -59,14 +60,34 @@ class BoardView(HomeAssistantView):
                 return self.json_message("Save failed", 500)
             return self.json(self.state)
 
-    async def commit(self, boards):
+    async def actor(self, source, fallback):
+        user_id = source.context.user_id
+        if isinstance(user_id, str) and user_id:
+            user = await self.hass.auth.async_get_user(user_id)
+            if user and user.name:
+                return user.name
+        return fallback
+
+    async def commit(self, boards, actor):
         previous = self.state["boards"]
         apply_recurrence(previous, boards)
         validate(boards)
-        updated = {"revision": self.state["revision"] + 1, "boards": boards}
+        updated = {"revision": self.state["revision"] + 1, "boards": boards,
+               "activity": activity(self.state, boards, actor)}
         await self.store.async_save(updated)
         self.state = updated
+        self.hass.bus.async_fire("kanban_home_changed", {"revision": updated["revision"]})
         self.notifications.changed(previous, boards)
+
+    async def complete(self, key, event):
+        boards = deepcopy(self.state["boards"])
+        board, column, task = tasks_by_id(boards)[key]
+        target = next((candidate for candidate in board["columns"] if completed(candidate)), None)
+        if target is None or completed(column):
+            return
+        column["tasks"].remove(task)
+        target["tasks"].append(task)
+        await self.commit(boards, await self.actor(event, 'Companion app'))
 
     async def action(self, call):
         def find(items, value):
@@ -97,7 +118,7 @@ class BoardView(HomeAssistantView):
             target["tasks"].append(task)
             try:
                 validate(boards)
-                await self.commit(boards)
+                await self.commit(boards, await self.actor(call, 'Automation'))
             except (ValueError, OverflowError) as error:
                 raise ServiceValidationError("Invalid Kanban task or schedule") from error
 
@@ -130,6 +151,10 @@ async def async_setup_entry(hass, entry):
     async def check_reminders(now):
         await view.notifications.check(now, view)
 
+    async def handle_action(event):
+        await view.notifications.handle_action(event, view)
+
+    entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", handle_action))
     entry.async_on_unload(async_track_time_change(hass, check_reminders, second=0))
     await panel_custom.async_register_panel(
         hass, frontend_url_path=PANEL, webcomponent_name=PANEL,
@@ -144,5 +169,7 @@ async def async_unload_entry(hass, entry):
     view = hass.data[DOMAIN]
     async with view.lock:
         view.state = None
+    async with view.notifications.lock:
+        view.notifications.reset()
     frontend.async_remove_panel(hass, PANEL)
     return True

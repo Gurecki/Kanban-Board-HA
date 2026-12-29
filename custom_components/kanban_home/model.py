@@ -1,6 +1,7 @@
 from calendar import monthrange
 from copy import deepcopy
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 
@@ -32,11 +33,31 @@ def validate(boards):
             require(isinstance(name, str) and name.strip() and len(name) <= 150)
             yield item
 
-    for board in items(boards, ("color", "columns"), 100):
-        require(board["color"] in ("teal", "blue", "rose", "gold", "neutral"))
+    colors = ("teal", "blue", "rose", "gold", "neutral", "mint", "violet", "coral", "sky", "lime")
+    for board in items(boards, ("color", "columns"), 100, ("icon", "background")):
+        require(board["color"] in colors)
+        require(board.get("icon", "board") in ("board", "home", "garden", "shopping", "work", "heart", "star", "tools"))
+        image = board.get("background", "")
+        require(isinstance(image, str) and len(image) <= 2048 and "\\" not in image)
+        if image:
+            parts = urlsplit(image)
+            require(image.startswith("/local/") or (parts.scheme == "https" and parts.hostname and not parts.username))
         for column in items(board["columns"], ("tasks",), 50, ("done",)):
             require(isinstance(column.get("done", False), bool))
-            for task in items(column["tasks"], ("description", "priority", "due", "people"), 1000, ("repeat", "reminder")):
+            for task in items(column["tasks"], ("description", "priority", "due", "people"), 1000,
+                              ("repeat", "reminder", "checklist", "labels")):
+                labels = task.get("labels", [])
+                require(isinstance(labels, list) and len(labels) <= 12)
+                for label in labels:
+                    require(isinstance(label, dict) and label.keys() == {"name", "color"})
+                    require(isinstance(label["name"], str) and label["name"].strip() and len(label["name"]) <= 32)
+                    require(label["color"] in colors)
+                checklist = task.get("checklist", [])
+                require(isinstance(checklist, list) and len(checklist) <= 100)
+                for step in checklist:
+                    require(isinstance(step, dict) and step.keys() == {"name", "done"})
+                    require(isinstance(step["name"], str) and step["name"].strip() and len(step["name"]) <= 150)
+                    require(isinstance(step["done"], bool))
                 require(isinstance(task["description"], str) and len(task["description"]) <= 10000)
                 require(task["priority"] in ("Low", "Medium", "High"))
                 people = task["people"]
@@ -63,6 +84,29 @@ def tasks_by_id(boards):
             for column in board["columns"] for task in column["tasks"]}
 
 
+def activity(state, boards, actor):
+    before = tasks_by_id(state['boards'])
+    after = tasks_by_id(boards)
+    timestamp = datetime.now(timezone.utc).isoformat()
+    changes = []
+    for key, (board, column, task) in after.items():
+        old = before.get(key)
+        if not old:
+            action = 'created'
+        elif completed(column) and not completed(old[1]):
+            action = 'completed'
+        elif old[1]['id'] != column['id']:
+            action = 'moved'
+        elif task != old[2]:
+            action = 'edited'
+        else:
+            continue
+        changes.append(dict(board=board['id'], task=key, name=task['name'], actor=actor,
+                            action=action, column=column['name'], at=timestamp))
+    remaining = {board['id'] for board in boards}
+    return (changes + [entry for entry in state.get('activity', []) if entry['board'] in remaining])[:500]
+
+
 def next_due(due, repeat):
     current = date.fromisoformat(due)
     if repeat == "monthly":
@@ -84,5 +128,7 @@ def apply_recurrence(previous, boards):
         require(source is not None)
         following = deepcopy(task)
         following.update(id=uuid4().hex, due=next_due(task["due"], task["repeat"]))
+        for step in following.get("checklist", []):
+            step["done"] = False
         source["tasks"].append(following)
         task["repeat"] = ""
