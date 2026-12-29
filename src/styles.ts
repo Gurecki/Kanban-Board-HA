@@ -27,6 +27,8 @@ export const styles = css`
   .tasks:not(:has(.task)) { border:1px dashed var(--muted); border-radius:6px; opacity:.5 }
   .task { width:100%; flex-direction:column; align-items:flex-start; text-align:left; background:var(--paper); border:1px solid var(--line); padding:16px; border-radius:8px; box-shadow:0 2px 3px #15373909; overflow-wrap:anywhere; cursor:grab; animation:appear .16s ease-out }
   .task:hover { background:var(--paper); border-color:var(--accent) } .sortable-ghost { opacity:.35 }
+  .task { position:relative; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none }
+  .task[data-held]::after { content:'Release to delete'; position:absolute; inset:0; display:grid; place-items:center; background:#99263b; color:white; border-radius:inherit; pointer-events:none }
   .task strong { font-size:16px } .description { font-weight:400; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
   .description,time,.add,section button:not(.task) { color:var(--muted) }
   .schedule,.schedule span { display:flex; align-items:center; gap:5px }
@@ -65,7 +67,7 @@ export const styles = css`
     section header { margin-bottom:4px; gap:6px }
     section header button { margin-right:-8px }
     .tasks { gap:10px }
-    .task { padding:13px; gap:6px; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none }
+    .task { padding:13px; gap:6px }
     .task footer { flex-wrap:wrap; margin-top:2px }
     .add { margin-top:4px }
     form { padding:15px; gap:10px }

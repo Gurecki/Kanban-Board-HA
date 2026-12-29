@@ -2,6 +2,8 @@
 
 A shared sidebar board for Home Assistant. Create boards with different backgrounds, rename and reorder columns, and drag tasks between them. Open a task to edit its description, priority, due date, column or assigned `person.*` entities. On touchscreens, hold before dragging or use the column selector. Columns stack vertically in panels up to 640 pixels wide. On wider screens, columns sit side by side and wrap to the next row when space runs out.
 
+Hold a task still for 750 ms until the red delete cue appears, then release to confirm or cancel deletion. A short tap opens the editor. Dragging or scrolling cancels the hold.
+
 ## Install
 
 1. For a manual installation, copy the entire [kanban_home](custom_components/kanban_home) directory, including the bundled panel.js, to `/config/custom_components/kanban_home/` in Home Assistant. For Home Assistant Container, use the NAS folder mounted at `/config`.

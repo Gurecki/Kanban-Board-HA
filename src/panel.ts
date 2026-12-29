@@ -45,6 +45,8 @@ class KanbanHome extends LitElement {
   private busy = false;
   private redraw = 0;
   private sorters: Sortable[] = [];
+  private cancelPress?: () => void;
+  private skipTaskClick = false;
 
   set hass(value: Hass) {
     const previous = this.api;
@@ -94,6 +96,7 @@ class KanbanHome extends LitElement {
   }
 
   private clearSorters() {
+    this.cancelPress?.();
     this.sorters.splice(0).forEach(sorter => sorter.destroy());
   }
 
@@ -108,6 +111,7 @@ class KanbanHome extends LitElement {
         onEnd: event => this.move(event, true) }));
       lanes.querySelectorAll<HTMLElement>('.tasks').forEach(list => {
         this.sorters.push(new Sortable(list, { ...options, group: 'tasks', draggable: '.task',
+          onStart: () => this.cancelPress?.(),
           onEnd: event => this.move(event, false) }));
       });
     }
@@ -170,8 +174,7 @@ class KanbanHome extends LitElement {
     }, kind === 'board' ? entry.id : undefined);
   }
 
-  private deleteItem() {
-    const { kind, item, column } = this.editor!;
+  private deleteItem({ kind, item, column }: Editor) {
     if (!confirm(`Delete ${kind} "${item!.name}"${kind === 'task' ? '' : ' and everything in it'}? This cannot be undone.`)) return;
     void this.save((boards, board) => {
       const drop = (items: Named[]) => items.splice(items.findIndex(current => current.id === item!.id), 1);
@@ -204,16 +207,53 @@ class KanbanHome extends LitElement {
           ${this.api.config?.time_zone ? html`<small>Due date reminder: ${this.api.config.time_zone}</small>` : nothing}
           <fieldset><legend>Assigned to</legend>${people.size ? [...people].map(key => html`<label class="person"><input type="checkbox" name="people" value=${key} .checked=${task?.people.includes(key) ?? false}>${this.person(key)}</label>`) : 'No Home Assistant persons found.'}</fieldset>` : nothing}
         ${this.notice()}
-        <footer>${item ? html`<button type="button" title=${`Delete ${kind}`} class="danger" ?disabled=${this.busy} @click=${this.deleteItem}>${icon(Trash2)}</button>` : nothing}
+        <footer>${item ? html`<button type="button" title=${`Delete ${kind}`} class="danger" ?disabled=${this.busy} @click=${() => this.deleteItem(this.editor!)}>${icon(Trash2)}</button>` : nothing}
         <button class="primary" ?disabled=${this.busy}>${this.busy ? 'Saving...' : item ? 'Save changes' : `Create ${kind}`}</button></footer>
       </form></dialog>`;
   }
 
   private notice() { return this.error ? html`<div role="alert">${this.error}</div>` : nothing; }
 
+  private startPress(start: PointerEvent, task: Task, column: Column) {
+    this.cancelPress?.();
+    if (!start.isPrimary || start.button !== 0 || this.busy) return;
+    this.skipTaskClick = false;
+    const card = start.currentTarget as HTMLButtonElement;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, capture: true };
+    const timer = window.setTimeout(() => card.setAttribute('data-held', ''), 750);
+    const moved = (event: PointerEvent) => event.pointerId !== start.pointerId ||
+      Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 8;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      card.removeAttribute('data-held');
+      this.cancelPress = undefined;
+      this.skipTaskClick = true;
+    };
+    this.cancelPress = cancel;
+    window.addEventListener('pointermove', event => { if (moved(event)) cancel(); }, options);
+    window.addEventListener('pointercancel', cancel, options);
+    window.addEventListener('pointerdown', cancel, options);
+    window.addEventListener('blur', cancel, options);
+    this.renderRoot.querySelector('.scroll')?.addEventListener('scroll', cancel, options);
+    window.addEventListener('pointerup', event => {
+      const held = card.hasAttribute('data-held');
+      cancel();
+      if (moved(event) || this.busy) return;
+      this.skipTaskClick = held;
+      if (held) this.deleteItem({kind:'task', item:task, column});
+    }, options);
+  }
+
   private card(task: Task, column: Column) {
     const due = new Date(`${task.due}T00:00:00`);
-    return html`<button class="task" @click=${() => this.editor = {kind:'task', item:task, column}}>
+    return html`<button class="task"
+      @pointerdown=${(event: PointerEvent) => this.startPress(event, task, column)}
+      @contextmenu=${(event: MouseEvent) => { if (this.cancelPress) event.preventDefault(); }}
+      @click=${(event: MouseEvent) => {
+        if (!event.detail || !this.skipTaskClick) this.editor = {kind:'task', item:task, column};
+      }}>
       <span class="schedule"><span class=${`priority ${task.priority}`}>${task.priority}</span>
         ${!completed(column) && task.repeat ? html`<span>${icon(Repeat)} ${task.repeat}</span>` : nothing}
         ${!completed(column) && task.reminder ? html`<span>${icon(Bell)} ${task.reminder}</span>` : nothing}</span>
