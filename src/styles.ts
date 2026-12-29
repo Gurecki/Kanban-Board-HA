@@ -29,6 +29,9 @@ export const styles = css`
   .task:hover { background:var(--paper); border-color:var(--accent) } .sortable-ghost { opacity:.35 }
   .task strong { font-size:16px } .description { font-weight:400; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
   .description,time,.add,section button:not(.task) { color:var(--muted) }
+  .schedule,.schedule span { display:flex; align-items:center; gap:5px }
+  .schedule { flex-wrap:wrap; gap:10px; color:var(--muted); font-size:12px }
+  .schedule svg { width:14px; height:14px }
   .priority { font-size:12px; padding:2px 8px; border-radius:4px } .Low { color:#245aa3; background:#e5efff } .Medium { color:#864c06; background:#fff0cf } .High { color:#aa3042; background:#ffe6eb }
   footer { width:100%; margin-top:6px; font-size:13px } .faces { margin-left:auto; gap:0 }
   .faces>* { border-radius:50%; border:2px solid var(--paper); width:31px; height:31px; object-fit:cover; margin-left:-5px; display:grid; place-items:center; background:#caebe7; color:#115a55; font-size:11px } .faces>*:nth-child(even) { background:#f7d9c0; color:#793f22 }

@@ -1,15 +1,18 @@
-import { LitElement, html, nothing } from 'lit';
+import { LitElement, css, html, nothing } from 'lit';
+import { Bell, CircleCheck, Repeat } from 'lucide';
 import { keyed } from 'lit/directives/keyed.js';
 import { CalendarDays, ChevronDown, Columns3, GripVertical, Menu, Pencil, Plus, RefreshCw, Trash2, X, type IconNode } from 'lucide';
 import Sortable from 'sortablejs';
 import { styles } from './styles';
 
 type Named = { id: string; name: string };
-type Task = Named & { description: string; priority: string; due: string; people: string[] };
-type Column = Named & { tasks: Task[] };
+type Task = Named & { description: string; priority: string; due: string; people: string[]; reminder?: string; repeat?: string };
+type Column = Named & { tasks: Task[]; done?: boolean };
+const completed = (column: Column) => column.done ?? (column.name.trim().toLowerCase() === 'done');
 type Board = Named & { color: string; columns: Column[] };
 type Snapshot = { revision: number; boards: Board[] };
 type Hass = {
+  config?: { time_zone: string };
   states: Record<string, { attributes: { friendly_name?: string; entity_picture?: string } }>;
   callApi(method: string, path: string, data?: Snapshot): Promise<Snapshot>;
 };
@@ -36,7 +39,7 @@ class KanbanHome extends LitElement {
   narrow = false;
   private api!: Hass;
   private snapshot?: Snapshot;
-  private selected = '';
+  private selected = new URLSearchParams(location.search).get('board') ?? '';
   private editor?: Editor;
   private error = '';
   private busy = false;
@@ -130,6 +133,16 @@ class KanbanHome extends LitElement {
     const form = new FormData(event.target as HTMLFormElement);
     const field = (key: string) => String(form.get(key) ?? '').trim();
     const { kind, item, column } = this.editor!;
+    if (kind === 'task') {
+      if (!field('due') && (field('repeat') || field('reminder'))) {
+        this.error = 'Choose a due date for repeats and reminders.';
+        return;
+      }
+      if (field('reminder') && !form.has('people')) {
+        this.error = 'Assign at least one person to receive the reminder.';
+        return;
+      }
+    }
     const entry = { id: item?.id ?? id(), name: field('name') };
     void this.save((boards, board) => {
       if (kind === 'board') {
@@ -137,11 +150,13 @@ class KanbanHome extends LitElement {
         if (item) Object.assign(board, details);
         else boards.push({ ...details, columns: ['To do', 'In progress', 'Done'].map(name => ({ id: id(), name, tasks: [] })) });
       } else if (kind === 'column') {
-        if (item) Object.assign(board.columns.find(current => current.id === item.id)!, entry);
-        else board.columns.push({ ...entry, tasks: [] });
+        const details = { ...entry, done: form.has('done') };
+        if (item) Object.assign(board.columns.find(current => current.id === item.id)!, details);
+        else board.columns.push({ ...details, tasks: [] });
       } else {
         const task = { ...entry, description: field('description'), priority: field('priority'),
-          due: field('due'), people: form.getAll('people').map(String) };
+          due: field('due'), people: form.getAll('people').map(String),
+          reminder: field('reminder'), repeat: field('repeat') };
         const target = board.columns.find(current => current.id === field('column'))!;
         if (item && target.id === column?.id) target.tasks[target.tasks.findIndex(current => current.id === item.id)] = task;
         else {
@@ -173,15 +188,20 @@ class KanbanHome extends LitElement {
     const people = new Set([...Object.keys(this.api.states).filter(key => key.startsWith('person.')), ...(task?.people ?? [])]);
     const title = `${item ? 'Edit' : 'New'} ${kind}`;
     return html`<dialog aria-label=${title} @cancel=${(event: Event) => { event.preventDefault(); if (!this.busy) this.editor = undefined; }}>
-      <form @submit=${this.submit}>
+      <form @submit=${this.submit} @input=${() => this.error = ''}>
         <header><h2>${title}</h2><button type="button" title="Close" ?disabled=${this.busy} @click=${() => this.editor = undefined}>${icon(X)}</button></header>
         <label>${kind === 'task' ? 'Title' : 'Name'}<input autofocus required pattern=".*\\S.*" maxlength="150" name="name" .value=${item?.name ?? ''}></label>
         ${kind === 'board' ? html`<fieldset><legend>Background</legend>${colors.map(color => html`<input type="radio" title=${color} aria-label=${color} name="color" value=${color} class=${color} .checked=${color === ((item as Board)?.color ?? 'teal')}>`)}</fieldset>` : nothing}
+        ${kind === 'column' ? html`<label class="person"><input name="done" type="checkbox" .checked=${item ? completed(item as Column) : false}>Completed column</label>` : nothing}
         ${kind === 'task' ? html`
           <label>Description<textarea rows="3" maxlength="10000" name="description" .value=${task?.description ?? ''}></textarea></label>
           <label>Column<select name="column">${this.board!.columns.map(current => html`<option value=${current.id} ?selected=${current.id === column?.id}>${current.name}</option>`)}</select></label>
           <div class="pair"><label>Priority<select name="priority">${['Low','Medium','High'].map(level => html`<option ?selected=${level === (task?.priority ?? 'Medium')}>${level}</option>`)}</select></label>
           <label>Due date<input type="date" name="due" .value=${task?.due ?? ''}></label></div>
+          <div class="pair"><label>Repeat<select name="repeat"><option value="">Never</option>
+            ${['Daily','Weekly','Monthly'].map(period => html`<option value=${period.toLowerCase()} ?selected=${period.toLowerCase() === task?.repeat}>${period}</option>`)}</select></label>
+          <label>Reminder time<input type="time" name="reminder" .value=${task?.reminder ?? ''}></label></div>
+          ${this.api.config?.time_zone ? html`<small>Due date reminder: ${this.api.config.time_zone}</small>` : nothing}
           <fieldset><legend>Assigned to</legend>${people.size ? [...people].map(key => html`<label class="person"><input type="checkbox" name="people" value=${key} .checked=${task?.people.includes(key) ?? false}>${this.person(key)}</label>`) : 'No Home Assistant persons found.'}</fieldset>` : nothing}
         ${this.notice()}
         <footer>${item ? html`<button type="button" title=${`Delete ${kind}`} class="danger" ?disabled=${this.busy} @click=${this.deleteItem}>${icon(Trash2)}</button>` : nothing}
@@ -194,9 +214,11 @@ class KanbanHome extends LitElement {
   private card(task: Task, column: Column) {
     const due = new Date(`${task.due}T00:00:00`);
     return html`<button class="task" @click=${() => this.editor = {kind:'task', item:task, column}}>
-      <span class=${`priority ${task.priority}`}>${task.priority}</span>
+      <span class="schedule"><span class=${`priority ${task.priority}`}>${task.priority}</span>
+        ${!completed(column) && task.repeat ? html`<span>${icon(Repeat)} ${task.repeat}</span>` : nothing}
+        ${!completed(column) && task.reminder ? html`<span>${icon(Bell)} ${task.reminder}</span>` : nothing}</span>
       <strong>${task.name}</strong>${task.description ? html`<span class="description">${task.description}</span>` : nothing}
-      ${task.due || task.people.length ? html`<footer>${task.due ? html`<time class=${due.getTime() < new Date().setHours(0,0,0,0) ? 'danger' : ''} datetime=${task.due}>${icon(CalendarDays)}${due.toLocaleDateString(undefined, {month:'short',day:'numeric',year: due.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined})}</time>` : nothing}
+      ${task.due || task.people.length ? html`<footer>${task.due ? html`<time class=${!completed(column) && due.getTime() < new Date().setHours(0,0,0,0) ? 'danger' : ''} datetime=${task.due}>${icon(CalendarDays)}${due.toLocaleDateString(undefined, {month:'short',day:'numeric',year: due.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined})}</time>` : nothing}
       <span class="faces" title=${task.people.map(key => this.person(key)).join(', ')}>${task.people.slice(0,3).map(key => {
         const picture = this.api.states[key]?.attributes.entity_picture;
         const name = this.person(key);
@@ -221,7 +243,7 @@ class KanbanHome extends LitElement {
         <button class="primary" @click=${() => this.editor = {kind:'column'}}>${icon(Plus)} Add column</button>
       </div>
       <div class="scroll" ?inert=${this.busy}>${keyed(`${board.id}:${this.snapshot!.revision}:${this.redraw}`, html`<div class="lanes">
-        ${board.columns.map(column => html`<section><header><span class="grip" title="Drag column">${icon(GripVertical)}</span><i></i><h3>${column.name}</h3><small>${column.tasks.length}</small>
+        ${board.columns.map(column => html`<section><header><span class="grip" title="Drag column">${icon(GripVertical)}</span>${completed(column) ? icon(CircleCheck) : html`<i></i>`}<h3>${column.name}</h3><small>${column.tasks.length}</small>
           <button title="Edit column" @click=${() => this.editor = {kind:'column', item:column}}>${icon(Pencil)}</button></header>
           <div class="tasks" data-id=${column.id}>${column.tasks.map(task => this.card(task, column))}</div>
           <button class="add" @click=${() => this.editor = {kind:'task', column}}>${icon(Plus)} Add task</button>
@@ -232,3 +254,64 @@ class KanbanHome extends LitElement {
 }
 
 if (!customElements.get('kanban-home')) customElements.define('kanban-home', KanbanHome);
+
+type CardOptions = { board?: string; person?: string; overdue_only?: boolean; title?: string };
+
+class KanbanTasksCard extends LitElement {
+  static properties = { options: {state:true}, snapshot: {state:true}, failed: {state:true} };
+  static styles = css`
+    ha-card { display:block; padding:16px; overflow-wrap:anywhere }
+    h2 { margin:0 0 8px; font-size:18px }
+    a { display:flex; align-items:center; gap:10px; min-height:44px; padding:6px 0; text-decoration:none; color:inherit; border-top:1px solid var(--divider-color,#ddd) }
+    small { display:block; color:var(--secondary-text-color) }
+    time { margin-left:auto; white-space:nowrap; font-size:13px }
+    .late { color:var(--error-color,#b83248) }
+  `;
+  private options: CardOptions = {};
+  private snapshot?: Snapshot;
+  private failed = false;
+  private api?: Hass;
+  private timer?: number;
+  private loading = false;
+
+  setConfig(options: CardOptions) { this.options = options; }
+  set hass(value: Hass) {
+    const first = !this.api;
+    this.api = value;
+    if (first && this.isConnected) void this.refresh();
+  }
+  connectedCallback() {
+    super.connectedCallback();
+    void this.refresh();
+    this.timer = window.setInterval(() => this.refresh(), 60000);
+  }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    window.clearInterval(this.timer);
+  }
+  private async refresh() {
+    if (!this.api || this.loading) return;
+    this.loading = true;
+    try {
+      this.snapshot = await this.api.callApi('GET', endpoint);
+      this.failed = false;
+    } catch { this.failed = true; }
+    finally { this.loading = false; }
+  }
+  render() {
+    const options = this.options;
+    const today = new Date().toLocaleDateString('sv-SE', {timeZone:this.api?.config?.time_zone});
+    const tasks = (this.snapshot?.boards ?? [])
+      .filter(board => !options.board || board.id === options.board || board.name === options.board)
+      .flatMap(board => board.columns.filter(column => !completed(column)).flatMap(column =>
+        column.tasks.map(task => ({board, column, task, late: !!task.due && task.due < today}))))
+      .filter(row => (!options.person || row.task.people.includes(options.person)) && (!options.overdue_only || row.late))
+      .sort((left, right) => (left.task.due || 'z').localeCompare(right.task.due || 'z'));
+    return html`<ha-card><h2>${options.title ?? (options.overdue_only ? 'Overdue tasks' : 'Open tasks')}</h2>
+      ${this.failed ? 'Unable to load tasks' : !this.snapshot ? 'Loading...' : !tasks.length ? 'No matching tasks' : tasks.map(({board,column,task,late}) => html`
+        <a href=${`/kanban-home?board=${encodeURIComponent(board.id)}`}><span>${task.name}<small>${board.name} / ${column.name}</small></span>
+        ${task.due ? html`<time class=${late ? 'late' : ''}>${task.due}</time>` : nothing}</a>`)}</ha-card>`;
+  }
+}
+
+if (!customElements.get('kanban-tasks-card')) customElements.define('kanban-tasks-card', KanbanTasksCard);

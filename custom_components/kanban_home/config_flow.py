@@ -31,12 +31,26 @@ class KanbanOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             title = user_input[CONF_SIDEBAR_TITLE].strip()
             if title:
-                return self.async_create_entry(title="", data={CONF_SIDEBAR_TITLE: title})
+                options = {**user_input, CONF_SIDEBAR_TITLE: title}
+                return self.async_create_entry(title="", data=options)
             errors[CONF_SIDEBAR_TITLE] = "empty_title"
 
-        current = self.config_entry.options.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE)
+        options = self.config_entry.options
+        current = options.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE)
+        fields = {
+            schema.Required(CONF_SIDEBAR_TITLE, default=current): str,
+            schema.Required("notify_assignment", default=options.get("notify_assignment", False)): bool,
+        }
+        services = self.hass.services.async_services().get("notify", {})
+        phones = {name for name in services if name.startswith("mobile_app_")}
+        people = set(self.hass.states.async_entity_ids("person"))
+        people.update(key for key in options if key.startswith("person."))
+        for person in sorted(people):
+            selected = options.get(person, "off")
+            choices = ["off", *sorted(phones | ({selected} if selected != "off" else set()))]
+            fields[schema.Required(person, default=selected)] = schema.In(choices)
         return self.async_show_form(
             step_id="init",
-            data_schema=schema.Schema({schema.Required(CONF_SIDEBAR_TITLE, default=current): str}),
+            data_schema=schema.Schema(fields),
             errors=errors,
         )

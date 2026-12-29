@@ -4,7 +4,11 @@
     "abort": {"already_configured": "Kanban Home is already configured."}
   },
   "options": {
-    "step": {"init": {"title": "Kanban Home", "data": {"sidebar_title": "Sidebar name"}}},
+    "step": {"init": {
+      "title": "Kanban Home",
+      "description": "Choose a Companion App phone for each person to receive scheduled reminders. Off disables alerts for that person. Times use Home Assistant's time zone.",
+      "data": {"sidebar_title": "Sidebar name", "notify_assignment": "Also notify on new assignments"}
+    }},
     "error": {"empty_title": "Enter a sidebar name."}
   }
 }
