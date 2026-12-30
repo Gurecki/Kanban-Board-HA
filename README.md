@@ -19,7 +19,7 @@ Open a task and choose **Add step** to add up to 100 checklist items. Check, ren
 
 ## Views and customization
 
-Use the view buttons to switch between **Board**, **List**, **Calendar** and **Activity**. Collapse or expand a column with its chevron. List sorts tasks by due date. Calendar shows daily counts; select a date to open its agenda or add a task for that date. Undated tasks appear below the agenda. The person filter applies to all three task views.
+Use the view buttons to switch between **Board**, **List**, **Calendar**, **Activity** and **Archive**. Collapse or expand a column with its chevron. List sorts tasks by due date and shows the number of matching tasks. In panels at least 900 pixels wide, it aligns task names, columns, priorities, due dates and assignees in separate columns. Narrower panels show details under each title. Calendar shows daily counts; select a date to open its agenda or add a task for that date. Undated tasks appear below the agenda. The person filter applies to all views except Activity.
 
 Edit the board to choose one of eight icons, ten colors and an optional background. Upload a JPEG, PNG or WebP from your device. The browser resizes and compresses it to JPEG before saving it with the shared board. Saving a replacement discards the previous upload. To remove it without replacing it, uncheck **Keep current upload unless replaced** and save.
 

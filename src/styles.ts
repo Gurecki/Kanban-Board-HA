@@ -1,7 +1,7 @@
 import { css } from 'lit';
 
 export const styles = css`
-  :host { display:block; height:100%; font: 15px/1.4 'Segoe UI', sans-serif; color:var(--primary-text-color,#192f36); --paper:var(--card-background-color, #fff); --muted:var(--secondary-text-color,#546771); --line:var(--divider-color,#dce4e6); }
+  :host { display:block; height:100vh; height:100dvh; max-height:100%; font: 15px/1.4 'Segoe UI', sans-serif; color:var(--primary-text-color,#192f36); --paper:var(--card-background-color, #fff); --muted:var(--secondary-text-color,#546771); --line:var(--divider-color,#dce4e6); }
   * { box-sizing:border-box; letter-spacing:0 }
   .mint { --accent:#21a968 } .violet { --accent:#9160ca } .coral { --accent:#ea7349 } .sky { --accent:#269fc3 } .lime { --accent:#86ad25 }
   main { position:relative; isolation:isolate; overflow:hidden }
@@ -58,7 +58,27 @@ export const styles = css`
   .records,.month { max-width:960px; margin:auto; background:var(--paper); border-radius:6px; overflow-wrap:anywhere }
   .record { display:flex; align-items:center; padding:8px; gap:6px; border-bottom:1px solid var(--line) }
   .record .summary { flex:1; flex-wrap:wrap; min-width:0; text-align:left; justify-content:flex-start }
-  .summary span:last-child:not(.tag),.record time { width:100%; font-size:13px; font-weight:400; color:var(--muted) }
+  .summary .details,.record time { width:100%; font-size:13px; font-weight:400; color:var(--muted) }
+  .task-list { background:var(--paper); border:1px solid var(--line); border-radius:10px; overflow-wrap:anywhere }
+  .task-list header { padding:12px 16px; border-bottom:1px solid var(--line) }
+  .task-list .records { max-width:none }
+  .task-list .record:last-child { border-bottom:0 }
+  .task-list .record > button:first-child { flex:0 0 44px }
+  .task-list .record[data-late] { border-left:0; box-shadow:inset 4px 0 var(--error-color,#bd3144) }
+  .task-list [data-late] .list-due { color:var(--error-color,#bd3144); font-weight:600 }
+  .task-list .summary { font-weight:400; min-height:44px }
+  .list-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0 }
+  .list-title strong { min-width:0 }
+  .list-head { display:none }
+  @container (min-width:900px) {
+    .list-head,.task-list .summary { display:grid; grid-template-columns:2fr 1fr .75fr .85fr 1.2fr; gap:20px; justify-items:start; align-items:center }
+    .list-head { margin-inline:58px 8px; padding:10px; color:var(--muted); font-size:13px; font-weight:600 }
+    .list-head + .record { border-top:1px solid var(--line) }
+  }
+  @container (width < 900px) {
+    .task-list .list-title { width:100%; font-size:14px; color:var(--primary-text-color,#192f36) }
+    .task-list .summary { font-size:13px; color:var(--muted) }
+  }
   .record button:disabled { color:#08766d; cursor:default }
   .month header { padding:6px; justify-content:space-between; flex-wrap:wrap; gap:2px }
   .days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); text-align:center; font-size:13px; color:var(--muted) }
@@ -109,7 +129,7 @@ export const styles = css`
   input[type=radio] { appearance:none; display:inline-block; background:var(--accent); width:30px; height:30px; border-radius:50%; margin:10px 12px 0 3px; cursor:pointer } input:checked { outline:2px solid currentColor; outline-offset:2px }
   .danger,[role=alert] { color:var(--error-color,#bd3144) } [role=alert],p { padding:12px var(--pad) }
   @keyframes appear { from { opacity:.5; transform:translateY(3px) } }
-  :host { container-type:inline-size; min-width:0; min-height:0; max-height:100dvh }
+  :host { container-type:inline-size; min-width:0; min-height:0 }
   .task-grip { display:none }
   @media (any-pointer:coarse) {
     .task-row { position:relative }

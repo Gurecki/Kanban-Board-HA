@@ -112,7 +112,6 @@ class KanbanHome extends LitElement {
   private hideDone = false;
   private positions = new Map<string, number[]>();
   private positionKey = '';
-  private swipeStart?:number;
   private previewUrl = '';
   private photo?:{id:string; url:string};
   private stopWatching?: () => void;
@@ -670,13 +669,24 @@ class KanbanHome extends LitElement {
   }
 
   private rows(rows:Row[]) {
-    return html`<div class="records">${rows.length ? rows.map(({task,column}) => html`
+    const list = this.view === 'List';
+    return html`<div class="records">
+      ${list && rows.length ? html`<div class="list-head">
+        <span>Task</span><span>Column</span><span>Priority</span><span>Due date</span><span>Assigned to</span>
+      </div>` : nothing}
+      ${rows.length ? rows.map(({task,column}) => html`
       <div class="record" ?data-late=${this.late(task,column)}>
         ${task.archived ? html`<button title="Restore task" ?disabled=${this.board?.locked} @click=${() => this.archive(task)}>${icon(RotateCcw)} Restore</button>` :
         html`<button title=${completed(column) ? 'Completed' : 'Complete task'} ?disabled=${completed(column) || this.board?.locked} @click=${() => this.complete(task,column)}>${icon(CircleCheck)}</button>`}
         <button class="summary" @click=${() => this.editor = {kind:'task',item:task,column}}>
-          <strong>${task.name}</strong>${this.tags(task)}
-          <span>${[column.name, task.priority, task.due, ...task.people.map(key => this.person(key))].filter(Boolean).join(' / ')}</span>
+          ${list ? html`
+            <span class="list-title"><strong>${task.name}</strong>${this.tags(task)}</span>
+            <span>${column.name}</span>
+            <span class=${`priority ${task.priority}`}>${task.priority}</span>
+            <span class="list-due">${task.due || 'No date'}</span>
+            <span>${task.people.map(key => this.person(key)).join(', ') || 'Unassigned'}</span>` :
+          html`<strong>${task.name}</strong>${this.tags(task)}
+            <span class="details">${[column.name, task.priority, task.due, ...task.people.map(key => this.person(key))].filter(Boolean).join(' / ')}</span>`}
         </button>
       </div>`) : html`<p>No matching tasks</p>`}</div>`;
   }
@@ -727,8 +737,12 @@ class KanbanHome extends LitElement {
       @click=${() => this.archive()}>${icon(Archive)} Archive all completed tasks</button>${this.rows(rows)}`;
     const column = board.columns.find(current => !completed(current)) ?? board.columns[0];
     if (this.view === 'Calendar') return this.calendar(rows, column);
-    return html`<button class="add" ?disabled=${!column || board.locked} @click=${() => this.editor = {kind:'task',column}}>${icon(Plus)} Add task</button>
-      ${this.rows(rows.sort((left,right) => (left.task.due || 'z').localeCompare(right.task.due || 'z')))}`;
+    return html`<div class="task-list">
+      <header><h3>${rows.length} ${rows.length === 1 ? 'task' : 'tasks'}</h3>
+        <button class="primary" ?disabled=${!column || board.locked} @click=${() => this.editor = {kind:'task',column}}>${icon(Plus)} Add task</button>
+      </header>
+      ${this.rows(rows.sort((left,right) => (left.task.due || 'z').localeCompare(right.task.due || 'z')))}
+    </div>`;
   }
 
   private toggleColumn(key:string) {
@@ -754,17 +768,6 @@ class KanbanHome extends LitElement {
       if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
       delete image.dataset.tone;
     }
-  }
-
-  private snapColumn(event:TouchEvent) {
-    const lanes = event.currentTarget as HTMLElement;
-    const start = this.swipeStart;
-    this.swipeStart = undefined;
-    if (start === undefined || this.dragging || event.touches.length || lanes.scrollWidth <= lanes.clientWidth) return;
-    const distance = lanes.scrollLeft - start;
-    if (Math.abs(distance) < 8) return;
-    const page = Math.round(start / lanes.clientWidth) + (Math.abs(distance) > 55 ? Math.sign(distance) : 0);
-    requestAnimationFrame(() => lanes.scrollTo({left:page * lanes.clientWidth, behavior:'smooth'}));
   }
 
   render() {
@@ -800,9 +803,7 @@ class KanbanHome extends LitElement {
         <option value=${mine ?? 'unlinked'} ?disabled=${!mine} ?selected=${!!mine && this.filter === mine}>My tasks</option>
         ${people.map(key => html`<option value=${key} ?selected=${this.filter === key}>${this.person(key)}</option>`)}
       </select></div>
-      <div class="scroll" ?inert=${this.busy}>${this.view !== 'Board' ? this.alternate(board) : keyed(`${board.id}:${this.snapshot!.revision}:${this.redraw}:${this.filter}`, html`<div class="lanes"
-        @touchstart=${(event:TouchEvent) => this.swipeStart = event.touches.length === 1 ? (event.currentTarget as HTMLElement).scrollLeft : undefined}
-        @touchend=${this.snapColumn}>
+      <div class="scroll" ?inert=${this.busy}>${this.view !== 'Board' ? this.alternate(board) : keyed(`${board.id}:${this.snapshot!.revision}:${this.redraw}:${this.filter}`, html`<div class="lanes">
         ${board.columns.map((column,index) => {
           const visible = column.tasks.filter(task => !task.archived && (!this.filter || task.people.includes(this.filter)));
           const folded = this.collapsed.has(column.id) || (this.hideDone && completed(column));
