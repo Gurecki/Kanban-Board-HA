@@ -3,6 +3,7 @@ import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from homeassistant.components import frontend, panel_custom
@@ -10,6 +11,7 @@ from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import async_get_integration
 
 from .attachments import Attachments, file_ids
 from .model import activity, apply_recurrence, completed, initial_state, require, tasks_by_id, validate
@@ -188,6 +190,8 @@ async def async_setup(hass, config):
 
 
 async def async_setup_entry(hass, entry):
+    integration = await async_get_integration(hass, DOMAIN)
+    query = urlencode({"v": integration.manifest["version"]})
     view = hass.data[DOMAIN]
     async with view.lock:
         state = await view.store.async_load()
@@ -214,7 +218,7 @@ async def async_setup_entry(hass, entry):
         hass, frontend_url_path=PANEL, webcomponent_name=PANEL,
         sidebar_title=entry.options.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE),
         sidebar_icon="mdi:view-column-outline",
-        module_url=SCRIPT,
+        module_url=f"{SCRIPT}?{query}",
     )
     return True
 

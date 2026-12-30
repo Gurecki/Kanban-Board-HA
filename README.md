@@ -141,6 +141,6 @@ npm run build
 npm run preview
 ```
 
-Rebuild after editing `src` and include the generated `custom_components/kanban_home/panel.js` when publishing. Run `python -m unittest discover -s tests` for backend tests with mocked Home Assistant interfaces.
+Rebuild after editing `src` and include the generated `custom_components/kanban_home/panel.js` when publishing. Bump `version` in `manifest.json` for each release. The sidebar loads `panel.js?v=<version>` so a new version gets a fresh browser cache entry. If you manually registered the dashboard resource, update its URL to match the new version as well. Run `python -m unittest discover -s tests` for backend tests with mocked Home Assistant interfaces.
 
 For a live smoke test, install on a test instance, assign a task to an existing person, move it, restart Home Assistant and check the saved order and assignment. Disable and re-enable the integration and verify that the sidebar entry returns.

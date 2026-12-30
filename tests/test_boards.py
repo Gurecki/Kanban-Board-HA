@@ -39,6 +39,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             'homeassistant.exceptions': Mock(ServiceValidationError=ValueError),
             'homeassistant.helpers.event': Mock(),
             'homeassistant.helpers.storage': Mock(Store=Mock(side_effect=[self.store, self.reminders])),
+            'homeassistant.loader': Mock(async_get_integration=AsyncMock(return_value=Mock(manifest={"version": "0.6.0"}))),
         }):
             from custom_components import kanban_home
             self.integration = kanban_home
@@ -160,6 +161,14 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         self.view.state["boards"][0]["locked"] = True
         self.assertIn("locked", await add(user, result))
         self.assertEqual(self.view.state["revision"], 4)
+
+    async def test_panel_url_tracks_installed_version(self):
+        self.assertEqual(self.register_panel.await_args.kwargs["module_url"], "/kanban_home/panel.js?v=0.6.0")
+        await self.integration.async_unload_entry(self.hass, self.entry)
+        updated = Mock(manifest={"version": "0.6.1"})
+        with patch.object(self.integration, "async_get_integration", AsyncMock(return_value=updated)):
+            await self.integration.async_setup_entry(self.hass, self.entry)
+        self.assertEqual(self.register_panel.await_args.kwargs["module_url"], "/kanban_home/panel.js?v=0.6.1")
 
     async def test_move_and_reload(self):
         self.columns[1]['tasks'].append(self.columns[0]['tasks'].pop())
