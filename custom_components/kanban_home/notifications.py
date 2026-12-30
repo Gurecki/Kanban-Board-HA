@@ -78,7 +78,7 @@ class Notifications:
                 "data": {"url": url, "clickAction": url, "actions": actions},
             }, blocking=True)
         except Exception:
-            LOGGER.exception("Unable to send Kanban notification to %s", phone)
+            LOGGER.exception("Unable to send SmartBoard Home notification to %s", phone)
             return False
         return True
 

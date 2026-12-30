@@ -20,7 +20,8 @@ from .voice import register_voice
 
 DOMAIN = "kanban_home"
 CONF_SIDEBAR_TITLE = "sidebar_title"
-DEFAULT_SIDEBAR_TITLE = "Kanban Home"
+DEFAULT_SIDEBAR_TITLE = "SmartBoard Home"
+LEGACY_TITLE = "Kanban Home"
 PANEL = "kanban-home"
 SCRIPT = "/kanban_home/panel.js"
 
@@ -148,7 +149,7 @@ class BoardView(HomeAssistantView):
 
         async with self.lock:
             if self.state is None:
-                raise ServiceValidationError("Kanban Home is disabled")
+                raise ServiceValidationError("SmartBoard Home is disabled")
             data = call.data
             boards = deepcopy(self.state["boards"])
             board = find(boards, data.get("board"))
@@ -174,7 +175,7 @@ class BoardView(HomeAssistantView):
                 validate(boards)
                 await self.commit(boards, await self.actor(call, 'Automation'))
             except (ValueError, OverflowError) as error:
-                raise ServiceValidationError("Invalid Kanban task or schedule") from error
+                raise ServiceValidationError("Invalid SmartBoard Home task or schedule") from error
 
 
 async def async_setup(hass, config):
@@ -192,6 +193,13 @@ async def async_setup(hass, config):
 async def async_setup_entry(hass, entry):
     integration = await async_get_integration(hass, DOMAIN)
     query = urlencode({"v": integration.manifest["version"]})
+    if entry.title == LEGACY_TITLE or entry.options.get(CONF_SIDEBAR_TITLE) == LEGACY_TITLE:
+        options = dict(entry.options)
+        if options.get(CONF_SIDEBAR_TITLE) == LEGACY_TITLE:
+            del options[CONF_SIDEBAR_TITLE]
+        hass.config_entries.async_update_entry(
+            entry, title=DEFAULT_SIDEBAR_TITLE if entry.title == LEGACY_TITLE else entry.title, options=options
+        )
     view = hass.data[DOMAIN]
     async with view.lock:
         state = await view.store.async_load()

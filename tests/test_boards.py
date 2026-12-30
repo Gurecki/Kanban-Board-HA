@@ -148,9 +148,9 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         user = Mock()
         user.context.user_id = None
         result = Mock(entities={"kanban_board": Mock(text="household"), "kanban_task": Mock(text="Wash car")})
-        add = callbacks["kanban {kanban_board} add {kanban_task}"]
-        finish = callbacks["kanban {kanban_board} zakończ {kanban_task}"]
-        listing = callbacks["kanban {kanban_board} pokaż zadania"]
+        add = callbacks["board {kanban_board} add {kanban_task}"]
+        finish = callbacks["tablica {kanban_board} zakończ {kanban_task}"]
+        listing = callbacks["tablica {kanban_board} pokaż zadania"]
         self.assertEqual(await add(user, result), "Added Wash car.")
         self.assertIn("Wash car", await listing(user, result))
         self.assertIn("Ukończono", await finish(user, result))
@@ -161,6 +161,20 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         self.view.state["boards"][0]["locked"] = True
         self.assertIn("locked", await add(user, result))
         self.assertEqual(self.view.state["revision"], 4)
+
+    async def test_rename_preserves_custom_titles_and_options(self):
+        self.hass.config_entries.async_update_entry.side_effect = lambda entry, **changes: entry.configure_mock(**changes)
+        for title, sidebar, expected_title, expected_sidebar in (
+            ("Kanban Home", "Family", "SmartBoard Home", "Family"),
+            ("Household", "Kanban Home", "Household", "SmartBoard Home"),
+        ):
+            await self.integration.async_unload_entry(self.hass, self.entry)
+            self.entry.title = title
+            self.entry.options = {"sidebar_title": sidebar, "notify_assignment": True}
+            await self.integration.async_setup_entry(self.hass, self.entry)
+            self.assertEqual(self.entry.title, expected_title)
+            self.assertTrue(self.entry.options["notify_assignment"])
+            self.assertEqual(self.register_panel.await_args.kwargs["sidebar_title"], expected_sidebar)
 
     async def test_panel_url_tracks_installed_version(self):
         self.assertEqual(self.register_panel.await_args.kwargs["module_url"], "/kanban_home/panel.js?v=0.6.0")
@@ -180,7 +194,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['activity'][0]['actor'], 'Alex')
         self.store.async_save.assert_awaited_with(saved)
         self.store.async_load.return_value = deepcopy(saved)
-        self.assertEqual(self.register_panel.await_args.kwargs['sidebar_title'], 'Kanban Home')
+        self.assertEqual(self.register_panel.await_args.kwargs['sidebar_title'], 'SmartBoard Home')
         self.entry.options = {'sidebar_title': 'Family tasks'}
         await self.integration.async_unload_entry(self.hass, self.entry)
         self.assertEqual((await self.view.get(None))[0], 503)

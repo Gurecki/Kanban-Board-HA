@@ -9,14 +9,14 @@ from .model import completed
 
 SENTENCES = {
     "en": {
-        "add": "kanban {kanban_board} add {kanban_task}",
-        "complete": "kanban {kanban_board} complete {kanban_task}",
-        "list": "kanban {kanban_board} list tasks",
+        "add": "board {kanban_board} add {kanban_task}",
+        "complete": "board {kanban_board} complete {kanban_task}",
+        "list": "board {kanban_board} list tasks",
     },
     "pl": {
-        "add": "kanban {kanban_board} dodaj {kanban_task}",
-        "complete": "kanban {kanban_board} zakończ {kanban_task}",
-        "list": "kanban {kanban_board} pokaż zadania",
+        "add": "tablica {kanban_board} dodaj {kanban_task}",
+        "complete": "tablica {kanban_board} zakończ {kanban_task}",
+        "list": "tablica {kanban_board} pokaż zadania",
     },
 }
 
@@ -35,7 +35,7 @@ async def handle(view, language, command, user_input, result):
     name = result.entities["kanban_board"].text.strip().casefold()
     async with view.lock:
         if view.state is None:
-            return "Kanban jest wyłączony." if pl else "Kanban is disabled."
+            return "SmartBoard Home jest wyłączony." if pl else "SmartBoard Home is disabled."
         boards = deepcopy(view.state["boards"])
         matches = [board for board in boards if board["name"].strip().casefold() == name]
         if len(matches) != 1:

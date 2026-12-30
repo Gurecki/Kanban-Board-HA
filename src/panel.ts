@@ -78,7 +78,7 @@ function watchBoards(api: Hass, refresh: (revision?:number) => void) {
   }, 'kanban_home_changed').then(stop => {
     if (active) unsubscribe = stop;
     else stop();
-  }).catch(() => console.warn('Kanban Home: live updates unavailable; checking every minute.'));
+  }).catch(() => console.warn('SmartBoard Home: live updates unavailable; checking every minute.'));
   return () => {
     active = false;
     unsubscribe?.();
@@ -532,7 +532,11 @@ class KanbanHome extends LitElement {
     }
     const people = new Set([...Object.keys(this.api.states).filter(key => key.startsWith('person.')), ...(task?.people ?? [])]);
     const title = `${item ? 'Edit' : 'New'} ${kind}`;
-    return html`<dialog aria-label=${title} @cancel=${(event: Event) => { event.preventDefault(); if (!this.busy) this.editor = undefined; }}>
+    return html`<dialog aria-label=${title} @cancel=${(event: Event) => {
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      if (!this.busy) this.editor = undefined;
+    }}>
       <form @submit=${this.submit} @input=${() => this.error = ''}>
         <header><h2>${title}</h2><button type="button" title="Close" ?disabled=${this.busy} @click=${() => this.editor = undefined}>${icon(X)}</button></header>
         <label>${kind === 'task' ? 'Title' : 'Name'}<input autofocus required pattern=".*\\S.*" maxlength="150" name="name" .value=${item?.name ?? ''}></label>
@@ -669,14 +673,14 @@ class KanbanHome extends LitElement {
   }
 
   private rows(rows:Row[]) {
-    const list = this.view === 'List';
+    const list = this.view === 'List' || this.view === 'Archive';
     return html`<div class="records">
       ${list && rows.length ? html`<div class="list-head">
         <span>Task</span><span>Column</span><span>Priority</span><span>Due date</span><span>Assigned to</span>
       </div>` : nothing}
       ${rows.length ? rows.map(({task,column}) => html`
       <div class="record" ?data-late=${this.late(task,column)}>
-        ${task.archived ? html`<button title="Restore task" ?disabled=${this.board?.locked} @click=${() => this.archive(task)}>${icon(RotateCcw)} Restore</button>` :
+        ${task.archived ? html`<button title="Restore task" aria-label="Restore task" ?disabled=${this.board?.locked} @click=${() => this.archive(task)}>${icon(RotateCcw)}<span>Restore</span></button>` :
         html`<button title=${completed(column) ? 'Completed' : 'Complete task'} ?disabled=${completed(column) || this.board?.locked} @click=${() => this.complete(task,column)}>${icon(CircleCheck)}</button>`}
         <button class="summary" @click=${() => this.editor = {kind:'task',item:task,column}}>
           ${list ? html`
@@ -726,22 +730,30 @@ class KanbanHome extends LitElement {
   private alternate(board:Board) {
     if (this.view === 'Activity') {
       const entries = this.snapshot?.activity?.filter(entry => entry.board === board.id) ?? [];
-      return html`<div class="records">${entries.length ? entries.map(entry => html`<div class="record">
-        ${icon(History)}<div><strong>${entry.actor}</strong> ${entry.action} <strong>${entry.name}</strong> · ${entry.column}
-        <time datetime=${entry.at}>${new Date(entry.at).toLocaleString()}</time></div></div>`) : html`<p>No activity yet</p>`}</div>`;
+      return html`<div class="task-list activity">
+        <header>${icon(History)}<h3>${entries.length} ${entries.length === 1 ? 'change' : 'changes'}</h3></header>
+        ${entries.length ? html`<div class="list-head">
+          <span>Task</span><span>Changed by</span><span>Action</span><span>Column</span><span>Date and time</span>
+        </div>
+        ${entries.map(entry => html`<div class="record">
+          <strong>${entry.name}</strong><span>${entry.actor}</span><span>${entry.action}</span><span>${entry.column}</span>
+          <time datetime=${entry.at}>${new Date(entry.at).toLocaleString()}</time>
+        </div>`)}` : html`<p>No activity yet</p>`}
+      </div>`;
     }
     const rows = board.columns.flatMap(column => column.tasks.filter(task => !!task.archived === (this.view === 'Archive') &&
       (!this.hideDone || this.view === 'Archive' || !completed(column)) &&
       (!this.filter || task.people.includes(this.filter))).map(task => ({column,task})));
-    if (this.view === 'Archive') return html`<button class="add" ?disabled=${board.locked || !board.columns.some(c => completed(c) && c.tasks.some(t => !t.archived))}
-      @click=${() => this.archive()}>${icon(Archive)} Archive all completed tasks</button>${this.rows(rows)}`;
+    const archived = this.view === 'Archive';
     const column = board.columns.find(current => !completed(current)) ?? board.columns[0];
     if (this.view === 'Calendar') return this.calendar(rows, column);
-    return html`<div class="task-list">
-      <header><h3>${rows.length} ${rows.length === 1 ? 'task' : 'tasks'}</h3>
-        <button class="primary" ?disabled=${!column || board.locked} @click=${() => this.editor = {kind:'task',column}}>${icon(Plus)} Add task</button>
+    return html`<div class=${archived ? 'task-list archive' : 'task-list'}>
+      <header><h3>${rows.length} ${archived ? 'archived ' : ''}${rows.length === 1 ? 'task' : 'tasks'}</h3>
+        ${archived ? html`<button class="primary" ?disabled=${board.locked || !board.columns.some(c => completed(c) && c.tasks.some(t => !t.archived))}
+          @click=${() => this.archive()}>${icon(Archive)} Archive all completed tasks</button>` :
+          html`<button class="primary" ?disabled=${!column || board.locked} @click=${() => this.editor = {kind:'task',column}}>${icon(Plus)} Add task</button>`}
       </header>
-      ${this.rows(rows.sort((left,right) => (left.task.due || 'z').localeCompare(right.task.due || 'z')))}
+      ${this.rows(archived ? rows : rows.sort((left,right) => (left.task.due || 'z').localeCompare(right.task.due || 'z')))}
     </div>`;
   }
 
@@ -780,7 +792,7 @@ class KanbanHome extends LitElement {
         @error=${(event:Event) => (event.target as HTMLImageElement).hidden = true} @load=${this.wallpaperLoaded}>` : nothing}
       <header class="bar">
         ${this.narrow ? html`<button title="Menu" @click=${() => this.dispatchEvent(new CustomEvent('hass-toggle-menu', {bubbles:true, composed:true}))}>${icon(Menu)}</button>` : nothing}
-        <b>${icon(Columns3)} Kanban Home</b>
+        <b>${icon(Columns3)} SmartBoard Home</b>
         <button title="Refresh boards" ?disabled=${this.busy} @click=${() => this.refresh()}>${icon(RefreshCw)}</button>
         <button ?disabled=${!this.snapshot || this.busy} @click=${() => this.editor = {kind:'board'}}>${icon(Plus)} New board</button>
       </header>

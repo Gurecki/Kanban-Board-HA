@@ -1,6 +1,6 @@
 create_task:
   name: Create task
-  description: Add a task to a Kanban Home column.
+  description: Add a task to a SmartBoard Home column.
   fields:
     board:
       name: Board name or ID

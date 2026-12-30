@@ -1,4 +1,6 @@
-# Kanban Home
+# SmartBoard Home
+
+Previously called Kanban Home. Update the existing integration in place. The `kanban_home` identifier, stored boards, attachments, automations and dashboard links stay the same. Custom sidebar names are preserved.
 
 A shared sidebar board for Home Assistant. Create boards with different backgrounds, rename and reorder columns, and drag tasks between them. Open a task to edit its description, priority, due date, column or assigned `person.*` entities. In panels up to 640 pixels wide, swipe sideways to change columns and vertically to scroll inside a column. Wider panels wrap columns to the next row. Switching boards remembers scroll positions while the panel stays open.
 
@@ -31,7 +33,7 @@ Deleting a board requires two confirmations. Cancel either one to keep the board
 
 Choose **Shopping**, **Cleaning**, **Garden**, **Work** or create a label with a name, color and the plus button. A task can have up to 12 labels. Custom labels in use are available on other tasks on the same board. The copy icon at the bottom of an existing task creates a new task from the current form, including assignments, checklist progress, reminders and repeats. The original stays unchanged. Assignment notifications can fire for the copy.
 
-**Activity** shows creation, edits, moves and completions from this version onward. The most recent 500 entries are stored across all boards. Entries include the Home Assistant display name when available, otherwise a source such as **Automation** or **Companion app**. History is shared, not filtered by assignee. Deleting a task does not remove its past entries; deleting the board removes its history.
+**Activity** shows creation, edits, moves, completions, archiving and restoration. The most recent 500 entries are stored across all boards. Entries include the Home Assistant display name when available, otherwise a source such as **Automation** or **Companion app**. History is shared, not filtered by assignee. Deleting a task does not remove its past entries; deleting the board removes its history. Activity and Archive use full-width columns on wide screens and compact rows on smaller screens.
 
 ## Calendar export
 
@@ -45,8 +47,8 @@ Both options export only the saved title and due date as a single all-day event.
 ## Install
 
 1. For a manual installation, copy the entire [kanban_home](custom_components/kanban_home) directory, including the bundled panel.js, to `/config/custom_components/kanban_home/` in Home Assistant. For Home Assistant Container, use the NAS folder mounted at `/config`.
-2. Alternatively, once this repository is published with the built panel, open **Settings > Marketplace > Add from link** (Home Assistant 2026.11+) and add `https://github.com/Gurecki/Kanban-Board-HA` as an **Integration**. Install Kanban Home. On older versions use HACS custom repositories instead.
-3. Restart Home Assistant. In **Settings > Devices & services > Add integration**, select **Kanban Home** and confirm. Refresh your browser to see the sidebar entry. No YAML or dashboard resource is needed.
+2. Alternatively, once this repository is published with the built panel, open **Settings > Marketplace > Add from link** (Home Assistant 2026.11+) and add `https://github.com/Gurecki/Kanban-Board-HA` as an **Integration**. Install SmartBoard Home. On older versions use HACS custom repositories instead.
+3. Restart Home Assistant. In **Settings > Devices & services > Add integration**, select **SmartBoard Home** and confirm. Refresh your browser to see the sidebar entry. No YAML or dashboard resource is needed.
 
 The first installation starts with an empty Household board. All authenticated Home Assistant users can read, unlock, edit and delete boards. Assignments are not access controls. Back up both `.storage/kanban_home` and `.storage/kanban_home_files/` together. Removing the integration leaves stored data intact.
 
@@ -54,7 +56,7 @@ The panel and dashboard card listen for `kanban_home_changed` events and check f
 
 ## Built-in Assist: English and Polish
 
-**Start by typing, not speaking.** This tests the board and conversation agent separately from microphone and transcription problems. Kanban Home registers its sentences automatically. No intent YAML, entity exposure, cloud account or LLM is needed for typed commands.
+**Start by typing, not speaking.** This tests the board and conversation agent separately from microphone and transcription problems. SmartBoard Home registers its sentences automatically. No intent YAML, entity exposure, cloud account or LLM is needed for typed commands.
 
 1. Install the complete updated integration, restart Home Assistant and refresh the page. Create an unlocked board called **Dom**, leaving its default columns in place.
 2. Open **Settings > Voice assistants**. Edit an assistant or select **Add assistant**. Set **Language** to **Polish** and **Conversation agent** to **Home Assistant**. Save. For English, create a second assistant with **English** and the same agent.
@@ -62,21 +64,21 @@ The panel and dashboard card listen for `kanban_home_changed` events and check f
 
 | Action | English | Polish |
 | --- | --- | --- |
-| Create | `Kanban Dom add buy milk` | `Kanban Dom dodaj kup mleko` |
-| List | `Kanban Dom list tasks` | `Kanban Dom pokaż zadania` |
-| Complete | `Kanban Dom complete buy milk` | `Kanban Dom zakończ kup mleko` |
+| Create | `Board Dom add buy milk` | `Tablica Dom dodaj kup mleko` |
+| List | `Board Dom list tasks` | `Tablica Dom pokaż zadania` |
+| Complete | `Board Dom complete buy milk` | `Tablica Dom zakończ kup mleko` |
 
 4. Confirm the task appeared in the first open column and then moved to the first completed column. Substitute your actual board name for **Dom**. Listing reports the open count and first five titles. Completion requires a unique open title on that board. Matching ignores case but does not translate titles. For example, if you added `kup mleko`, use that title even with `complete`.
 5. Once typing works, configure **Speech-to-text** and **Text-to-speech** in the same assistant for the chosen language. For local Home Assistant OS, install and start **Whisper** and **Piper** under **Settings > Apps**, then add the discovered Wyoming services in **Settings > Devices & services**. Choose Whisper for input and a matching Piper voice for output. Use open-ended dictation rather than a fixed vocabulary for new task titles. Home Assistant's cloud speech services are another option. In the Companion App, allow microphone access, open Assist and speak the same sentence.
 
-**Troubleshooting:** If Assist does not recognize typed commands, verify the selected agent, restart after the update and check **Settings > System > Logs** for Kanban Home errors. If it recognizes a command but cannot match a board or task, check spelling, duplicate names, the lock, and whether a column is marked completed. If typing works but speaking fails, inspect the recognized text in Assist, particularly the word "Kanban", board name and language. See [Home Assistant's local voice setup](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/).
+**Troubleshooting:** If Assist does not recognize typed commands, verify the selected agent, restart after the update and check **Settings > System > Logs** for SmartBoard Home errors. If it recognizes a command but cannot match a board or task, check spelling, duplicate names, the lock, and whether a column is marked completed. If typing works but speaking fails, check the recognized text for "Board" (English) or "Tablica" (Polish), followed by the board name. See [Home Assistant's local voice setup](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/).
 
 Anyone with access to a configured voice device may be able to hear open task titles and add or complete tasks. Voice cannot unlock or delete boards.
 
 ## Phone notifications
 
 1. Sign in to the Home Assistant Companion App on each phone and allow notifications. Confirm its `notify.mobile_app_*` action works under **Developer tools > Actions**.
-2. In **Settings > Devices & services > Kanban Home > Configure**, choose a phone for each `person.*` or leave it off. Enable **Also notify on new assignments** for immediate alerts. Submit to reload the integration.
+2. In **Settings > Devices & services > SmartBoard Home > Configure**, choose a phone for each `person.*` or leave it off. Enable **Also notify on new assignments** for immediate alerts. Submit to reload the integration.
 3. Create an open task, assign the mapped person, set today's due date and choose a reminder time a few minutes ahead in Home Assistant's time zone. Tap the notification to open that board.
 
 Notifications include board and task titles, which may appear on the lock screen. All board editors can trigger alerts to mapped people. The server checks every minute, including when browsers are closed. Missed reminders catch up only on the due date. Successful notify calls are recorded per task, phone and scheduled time in `.storage/kanban_home_reminders`. Delivery to the device depends on the Companion App.
@@ -85,7 +87,7 @@ Expand a notification for **Done**, **Snooze 15 min** and **Open**. Done moves t
 
 ## Daily summaries
 
-In **Settings > Devices & services > Kanban Home > Configure**, choose a Companion App phone for each person who wants a summary. In the summary field below their phone, enter a 24-hour time such as `08:00` in Home Assistant's time zone. Enter `off` (the default) to disable just that person's summary. Assignment alerts and task reminders are independent.
+In **Settings > Devices & services > SmartBoard Home > Configure**, choose a Companion App phone for each person who wants a summary. In the summary field below their phone, enter a 24-hour time such as `08:00` in Home Assistant's time zone. Enter `off` (the default) to disable just that person's summary. Assignment alerts and task reminders are independent.
 
 Each summary counts open, overdue and due-today assignments across all boards, including shared tasks. It lists up to five tasks by earliest due date, then highest priority, with undated tasks last. Tap the notification to open the first listed board filtered to the recipient. No notification is sent if there are no open tasks at the daily check.
 
@@ -97,7 +99,7 @@ Set a due date and **Repeat** to Daily, Weekly or Monthly. Moving the task from 
 
 ## Automations
 
-Use **Kanban Home: Create task** in the automation editor or add this example to an automation's actions. Replace the board, column and person with your own. Board and column accept a unique exact name or ID.
+Use **SmartBoard Home: Create task** in the automation editor or add this example to an automation's actions. Replace the board, column and person with your own. Board and column accept a unique exact name or ID.
 
 ```yaml
 action: kanban_home.create_task
@@ -129,7 +131,7 @@ Only `type` is required. Omit `board` for all boards, add `person: person.alex` 
 
 ## Sidebar name
 
-Go to **Settings > Devices & services > Kanban Home > Configure**, edit **Sidebar name**, and submit. This changes the sidebar label for all users without renaming boards or changing the panel URL. Enter `Kanban Home` to restore the default.
+Go to **Settings > Devices & services > SmartBoard Home > Configure**, edit **Sidebar name**, and submit. This changes the sidebar label for all users without renaming boards or changing the panel URL. Enter `SmartBoard Home` to restore the default.
 
 ## Development
 

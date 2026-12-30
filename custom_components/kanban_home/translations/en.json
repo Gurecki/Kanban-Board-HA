@@ -1,11 +1,11 @@
 {
   "config": {
-    "step": {"user": {"title": "Kanban Home", "description": "Add a shared Kanban panel for all Home Assistant users?"}},
-    "abort": {"already_configured": "Kanban Home is already configured."}
+    "step": {"user": {"title": "SmartBoard Home", "description": "Add a shared task board for all Home Assistant users?"}},
+    "abort": {"already_configured": "SmartBoard Home is already configured."}
   },
   "options": {
     "step": {"init": {
-      "title": "Kanban Home",
+      "title": "SmartBoard Home",
       "description": "Choose a Companion App phone for each person. In the summary field below each phone, enter a daily time such as 08:00 or leave it off. Times use Home Assistant's time zone. Setting the phone to off disables all alerts for that person.",
       "data": {"sidebar_title": "Sidebar name", "notify_assignment": "Also notify on new assignments"}
     }},

@@ -60,10 +60,11 @@ export const styles = css`
   .record .summary { flex:1; flex-wrap:wrap; min-width:0; text-align:left; justify-content:flex-start }
   .summary .details,.record time { width:100%; font-size:13px; font-weight:400; color:var(--muted) }
   .task-list { background:var(--paper); border:1px solid var(--line); border-radius:10px; overflow-wrap:anywhere }
-  .task-list header { padding:12px 16px; border-bottom:1px solid var(--line) }
+  .task-list header { padding:12px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap }
+  .task-list header button { max-width:100% }
   .task-list .records { max-width:none }
   .task-list .record:last-child { border-bottom:0 }
-  .task-list .record > button:first-child { flex:0 0 44px }
+  .task-list .record > button:first-child { flex:0 0 var(--action-width,44px) }
   .task-list .record[data-late] { border-left:0; box-shadow:inset 4px 0 var(--error-color,#bd3144) }
   .task-list [data-late] .list-due { color:var(--error-color,#bd3144); font-weight:600 }
   .task-list .summary { font-weight:400; min-height:44px }
@@ -71,11 +72,17 @@ export const styles = css`
   .list-title strong { min-width:0 }
   .list-head { display:none }
   @container (min-width:900px) {
-    .list-head,.task-list .summary { display:grid; grid-template-columns:2fr 1fr .75fr .85fr 1.2fr; gap:20px; justify-items:start; align-items:center }
-    .list-head { margin-inline:58px 8px; padding:10px; color:var(--muted); font-size:13px; font-weight:600 }
+    .archive { --action-width:108px }
+    .list-head,.task-list .summary,.activity .record { display:grid; grid-template-columns:2fr 1fr .75fr .85fr 1.2fr; gap:20px; justify-items:start; align-items:center }
+    .list-head { margin-inline:calc(var(--action-width,44px) + 14px) 8px; padding:10px; color:var(--muted); font-size:13px; font-weight:600 }
+    .activity .list-head,.activity .record { margin:0; padding:14px 16px; grid-template-columns:2fr 1fr .8fr 1fr 1.4fr }
     .list-head + .record { border-top:1px solid var(--line) }
   }
   @container (width < 900px) {
+    .archive .record > button:first-child span { display:none }
+    .activity .record { flex-wrap:wrap; padding:12px 16px; font-size:14px }
+    .activity .record strong { width:100% }
+    .activity .record span:last-of-type::before { content:'· '; color:var(--muted) }
     .task-list .list-title { width:100%; font-size:14px; color:var(--primary-text-color,#192f36) }
     .task-list .summary { font-size:13px; color:var(--muted) }
   }
