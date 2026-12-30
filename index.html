@@ -45,11 +45,27 @@
     },
     async callApi(method, path, data) {
       const current = JSON.parse(localStorage.getItem(key)) ?? initial;
+      if (path.includes('?file=')) {
+        const response = await (await caches.open(key)).match(path);
+        if (!response) throw new Error('Missing file');
+        return {data:await response.text()};
+      }
       if (method === 'GET') return current;
       if (data.revision !== current.revision) throw new Error('Conflict');
       const tasks = snapshot => snapshot.boards.flatMap(board => board.columns.flatMap(column =>
         column.tasks.map(task => ({board,column,task}))));
       const previous = new Map(tasks(current).map(row => [row.task.id,row]));
+      const target = tasks(data).find(row => row.task.id === data.taskId)?.task;
+      if (data.comment) (target.comments ??= []).push({author:'Alex Reed',at:new Date().toISOString(),text:data.comment});
+      const cache = await caches.open(key);
+      if (data.upload) {
+        const id = crypto.randomUUID().replaceAll('-', '');
+        await cache.put(`${path}?file=${id}`, new Response(data.upload.data));
+        (target.files ??= []).push({id,name:data.upload.name});
+      }
+      delete data.taskId;
+      delete data.comment;
+      delete data.upload;
       data.activity = current.activity ?? [];
       for (const {board,column,task} of tasks(data)) {
         const old = previous.get(task.id);
@@ -62,6 +78,9 @@
       data.activity = data.activity.slice(0,500);
       data.revision++;
       localStorage.setItem(key, JSON.stringify(data));
+      const files = snapshot => tasks(snapshot).flatMap(row => (row.task.files ?? []).map(file => file.id));
+      const keep = new Set(files(data));
+      for (const id of files(current)) if (!keep.has(id)) await cache.delete(`${path}?file=${id}`);
       return data;
     }
   };

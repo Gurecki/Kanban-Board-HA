@@ -1,4 +1,5 @@
 import { LitElement, css, html, nothing } from 'lit';
+import { Archive, Lock, LockOpen, Paperclip, MessageSquare, RotateCcw } from 'lucide';
 import { Bell, CircleCheck, Repeat, House, Sprout, ShoppingCart, Briefcase, Heart, Star, Wrench, Copy, ChevronRight, ChevronLeft, List, History } from 'lucide';
 import { keyed } from 'lit/directives/keyed.js';
 import { CalendarDays, ChevronDown, Columns3, GripVertical, Menu, Pencil, Plus, RefreshCw, Trash2, X, type IconNode } from 'lucide';
@@ -8,13 +9,15 @@ import { styles } from './styles';
 type Named = { id: string; name: string };
 type Step = { name: string; done: boolean };
 type Label = { name:string; color:string };
-type Task = Named & { description: string; priority: string; due: string; people: string[]; reminder?: string; repeat?: string; checklist?: Step[]; labels?: Label[] };
-type Column = Named & { tasks: Task[]; done?: boolean };
+type Task = Named & { description: string; priority: string; due: string; people: string[]; reminder?: string; repeat?: string; checklist?: Step[]; labels?: Label[];
+  archived?:boolean; files?:Named[]; comments?:{author:string; at:string; text:string}[] };
+type Column = Named & { tasks: Task[]; done?: boolean; color?:string; icon?:string };
 const completed = (column: Column) => column.done ?? (column.name.trim().toLowerCase() === 'done');
-type Board = Named & { color: string; columns: Column[]; icon?:string; background?:string };
+type Board = Named & { color: string; columns: Column[]; icon?:string; background?:string; locked?:boolean; opacity?:number; blur?:number };
 type Activity = { board:string; task:string; actor:string; action:string; name:string; column:string; at:string };
 type Row = {task:Task; column:Column};
-const views = {Board:Columns3, List, Calendar:CalendarDays, Activity:History};
+const views = {Board:Columns3, List, Calendar:CalendarDays, Activity:History, Archive};
+type Extras = { taskId?:string; comment?:string; upload?:{name:string; data:string} };
 const dateKey = (date:Date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
 type Snapshot = { revision: number; boards: Board[]; activity?:Activity[] };
 type Hass = {
@@ -23,7 +26,7 @@ type Hass = {
   connection?: { subscribeEvents(callback: (event: {data: {revision:number}}) => void, type: string): Promise<() => void> };
   states: Record<string, { attributes: { friendly_name?: string; entity_picture?: string; user_id?: string; supported_features?:number } }>;
   callService?(domain:string, service:string, data:Record<string,string>):Promise<unknown>;
-  callApi(method: string, path: string, data?: Snapshot): Promise<Snapshot>;
+  callApi<T = Snapshot>(method: string, path: string, data?: Snapshot & Extras): Promise<T>;
 };
 type Editor = { kind: 'board' | 'column' | 'task'; item?: Board | Column | Task; column?: Column; checklist?: Step[]; labels?:Label[]; due?:string };
 const colors = ['teal', 'blue', 'rose', 'gold', 'neutral', 'mint', 'violet', 'coral', 'sky', 'lime'];
@@ -42,6 +45,26 @@ const icon = (nodes: IconNode) => {
   return element;
 };
 const endpoint = 'kanban_home/boards';
+
+async function backgroundImage(file: File) {
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas unavailable');
+    for (const limit of [1600, 1200, 800, 480]) {
+      const scale = Math.min(1, limit / Math.max(image.width, image.height));
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      context.fillStyle = 'white';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL('image/jpeg', 0.8);
+      if (data.startsWith('data:image/jpeg;base64,') && data.length <= 350000) return data;
+    }
+    throw new Error('Image too large');
+  } finally { image.close(); }
+}
 
 function watchBoards(api: Hass, refresh: (revision?:number) => void) {
   let active = true;
@@ -69,7 +92,7 @@ class KanbanHome extends LitElement {
   static styles = styles;
   static properties = { narrow: {}, snapshot: { state: true }, selected: { state: true },
     editor: { state: true }, error: { state: true }, busy: { state: true }, redraw: { state: true },
-    filter: { state:true }, pendingRevision: { state:true }, revealed: { state:true },
+    filter: { state:true }, pendingRevision: { state:true }, hideDone:{state:true}, photo:{state:true},
     view:{state:true}, collapsed:{state:true}, day:{state:true} };
   private view = 'Board';
   private collapsed = new Set<string>();
@@ -86,7 +109,12 @@ class KanbanHome extends LitElement {
   private cancelPress?: () => void;
   private skipTaskClick = false;
   private filter = new URLSearchParams(location.search).get('person') ?? '';
-  private revealed = '';
+  private hideDone = false;
+  private positions = new Map<string, number[]>();
+  private positionKey = '';
+  private swipeStart?:number;
+  private previewUrl = '';
+  private photo?:{id:string; url:string};
   private stopWatching?: () => void;
   private pendingRevision = -1;
   private dragging = false;
@@ -140,13 +168,13 @@ class KanbanHome extends LitElement {
     }
   }
 
-  private async save(change: (boards: Board[], board: Board) => void, select?: string) {
+  private async save(change: (boards: Board[], board: Board) => void, select?: string, extras: Extras = {}) {
     if (this.busy || !this.snapshot) return;
     const next = structuredClone(this.snapshot);
     change(next.boards, next.boards.find(board => board.id === this.board?.id)!);
     this.busy = true;
     try {
-      this.snapshot = await this.api.callApi('POST', endpoint, next);
+      this.snapshot = await this.api.callApi('POST', endpoint, {...next, ...extras});
       if (select) this.selected = select;
       this.editor = undefined;
       this.error = '';
@@ -166,6 +194,24 @@ class KanbanHome extends LitElement {
     super.disconnectedCallback();
     this.stopWatching?.();
     this.clearSorters();
+    this.releasePreview();
+  }
+
+  private releasePreview() {
+    if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+    this.previewUrl = '';
+    if (this.photo) URL.revokeObjectURL(this.photo.url);
+    this.photo = undefined;
+  }
+
+  private scrollAreas() {
+    return Array.from(this.renderRoot.querySelectorAll<HTMLElement>('.scroll,.lanes,section'));
+  }
+
+  protected willUpdate(changed: Map<PropertyKey, unknown>) {
+    if (this.positionKey && (changed.has('snapshot') || this.positionKey !== `${this.board?.id}:${this.view}`)) {
+      this.positions.set(this.positionKey, this.scrollAreas().flatMap(area => [area.scrollLeft, area.scrollTop]));
+    }
   }
 
   private clearSorters() {
@@ -174,6 +220,13 @@ class KanbanHome extends LitElement {
   }
 
   protected updated(changed: Map<PropertyKey, unknown>) {
+    const key = `${this.board?.id}:${this.view}`;
+    if (this.positionKey !== key || changed.has('snapshot')) {
+      this.positionKey = key;
+      const position = this.positions.get(key) ?? [];
+      this.scrollAreas().forEach((area, i) => area.scrollTo(position[2*i] ?? 0, position[2*i+1] ?? 0));
+    }
+    if (!this.editor) this.releasePreview();
     if (this.editor && changed.has('editor')) {
       const dialog = this.renderRoot.querySelector('dialog');
       if (!dialog?.open) dialog?.showModal();
@@ -187,12 +240,13 @@ class KanbanHome extends LitElement {
         onStart: () => { this.dragging = true; this.cancelPress?.(); } };
       this.sorters.push(new Sortable(lanes, { ...options, handle: '.grip', draggable: 'section',
         onEnd: event => this.move(event, true) }));
+      const handle = matchMedia('(any-pointer: coarse)').matches ? '.task-grip' : '.task';
       lanes.querySelectorAll<HTMLElement>('.tasks').forEach(list => {
-        this.sorters.push(new Sortable(list, { ...options, group: 'tasks', draggable: '.task-row', handle: '.task',
+        this.sorters.push(new Sortable(list, { ...options, group: 'tasks', draggable: '.task-row', handle,
           onEnd: event => this.move(event, false) }));
       });
     }
-    this.sorters.forEach(sorter => sorter.option('disabled', this.busy));
+    this.sorters.forEach(sorter => sorter.option('disabled', this.busy || !!this.board?.locked));
   }
 
   private move(event: Sortable.SortableEvent, columns: boolean) {
@@ -216,11 +270,30 @@ class KanbanHome extends LitElement {
     });
   }
 
-  private submit(event: SubmitEvent) {
+  private async submit(event: SubmitEvent) {
     event.preventDefault();
+    if (this.busy) return;
     const form = new FormData(event.target as HTMLFormElement);
     const field = (key: string) => String(form.get(key) ?? '').trim();
     const { kind, item, column } = this.editor!;
+    if (kind !== 'board' && this.board?.locked) return;
+    if (kind === 'column' && !form.has('done') && (item as Column | undefined)?.tasks.some(task => task.archived)) {
+      this.error = 'Restore archived tasks before reopening this column.';
+      return;
+    }
+    let background = field('background');
+    const upload = form.get('upload');
+    if (upload instanceof File && upload.name) {
+      this.busy = true;
+      try {
+        background = await backgroundImage(upload);
+      } catch {
+        this.error = 'Could not process this image. Try a smaller JPEG, PNG or WebP file.';
+        return;
+      } finally { this.busy = false; }
+    } else if (kind === 'board' && !background && form.has('keepUpload')) {
+      background = (item as Board).background!;
+    }
     if (kind === 'task') {
       if (!field('due') && (field('repeat') || field('reminder'))) {
         this.error = 'Choose a due date for repeats and reminders.';
@@ -234,17 +307,42 @@ class KanbanHome extends LitElement {
     const copying = event.submitter?.id === 'copy-task';
     const labels = this.editor!.labels ?? (item as Task)?.labels ?? [];
     const entry = { id: copying ? id() : item?.id ?? id(), name: copying ? `Copy of ${field('name')}`.slice(0,150) : field('name') };
+    const extras: Extras = {};
+    if (kind === 'task') {
+      extras.taskId = entry.id;
+      if (field('comment')) extras.comment = field('comment');
+      const file = form.get('file');
+      if (file instanceof File && file.name) {
+        if (!file.size || file.size > 5 * 1024 * 1024 || file.name.length > 255) {
+          this.error = 'Choose a non-empty file up to 5 MB with a name up to 255 characters.';
+          return;
+        }
+        this.busy = true;
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let binary = '';
+          for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          extras.upload = {name:file.name, data:btoa(binary)};
+        } catch {
+          this.error = 'Could not read this attachment.';
+          return;
+        } finally { this.busy = false; }
+      }
+    }
     void this.save((boards, board) => {
       if (kind === 'board') {
-        const details = { ...entry, color: field('color'), icon:field('icon'), background:field('background') };
+        const details = { ...entry, color: field('color'), icon:field('icon'), background, opacity:Number(field('opacity')), blur:Number(field('blur')) };
         if (item) Object.assign(board, details);
         else boards.push({ ...details, columns: ['To do', 'In progress', 'Done'].map(name => ({ id: id(), name, tasks: [] })) });
       } else if (kind === 'column') {
-        const details = { ...entry, done: form.has('done') };
+        const details = { ...entry, done: form.has('done'), color:field('color'), icon:field('icon') };
         if (item) Object.assign(board.columns.find(current => current.id === item.id)!, details);
         else board.columns.push({ ...details, tasks: [] });
       } else {
-        const task = { ...entry, labels, description: field('description'), priority: field('priority'),
+        const current = copying ? undefined : item as Task | undefined;
+        const task = { ...entry, labels, comments:current?.comments ?? [],
+          files:(current?.files ?? []).filter(file => !form.getAll('removeFile').includes(file.id)),
+          description: field('description'), priority: field('priority'),
           due: field('due'), people: form.getAll('people').map(String),
           reminder: field('reminder'), repeat: field('repeat'),
           checklist: this.steps().map(step => ({ ...step, name:step.name.trim() })) };
@@ -259,11 +357,12 @@ class KanbanHome extends LitElement {
           target.tasks.push(task);
         }
       }
-    }, kind === 'board' ? entry.id : undefined);
+    }, kind === 'board' ? entry.id : undefined, extras);
   }
 
   private deleteItem({ kind, item, column }: Editor) {
     if (!confirm(`Delete ${kind} "${item!.name}"${kind === 'task' ? '' : ' and everything in it'}? This cannot be undone.`)) return;
+    if (kind === 'board' && !confirm(`Permanently delete "${item!.name}"? All columns, tasks and board history will be lost.`)) return;
     void this.save((boards, board) => {
       const drop = (items: Named[]) => items.splice(items.findIndex(current => current.id === item!.id), 1);
       if (kind === 'board') drop(boards);
@@ -296,11 +395,74 @@ class KanbanHome extends LitElement {
       }}>${icon(Plus)} Add step</button></fieldset>`;
   }
 
+  private preview(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const form = input.form!;
+    const image = form.querySelector<HTMLImageElement>('.preview img')!;
+    const link = form.querySelector<HTMLInputElement>('[name=background]')!;
+    const upload = form.querySelector<HTMLInputElement>('[name=upload]')!;
+    if (input === link) upload.value = '';
+    if (input === upload && upload.files?.length) link.value = '';
+    if (input === link || input === upload) this.releasePreview();
+    if (upload.files?.length && !this.previewUrl) this.previewUrl = URL.createObjectURL(upload.files[0]);
+    const values = new FormData(form);
+    const src = this.previewUrl || (link.validity.valid && link.value) ||
+      (values.has('keepUpload') ? this.board?.background : '');
+    if (src) image.src = src;
+    else image.removeAttribute('src');
+    image.style.opacity = String(Number(values.get('opacity')) / 100);
+    image.style.filter = `blur(${values.get('blur')}px)`;
+    image.parentElement!.className = `preview ${values.get('color')}`;
+  }
+
   private appearance(board?: Board) {
-    return html`<fieldset><legend>Board icon</legend>${Object.entries(symbols).map(([key, symbol]) => html`
+    const uploaded = board?.background?.startsWith('data:');
+    return html`<div class="appearance" @input=${this.preview}><fieldset><legend>Board icon</legend>${Object.entries(symbols).map(([key, symbol]) => html`
       <label class="symbol" title=${key}><input type="radio" name="icon" value=${key} aria-label=${key} .checked=${key === (board?.icon ?? 'board')}>${icon(symbol)}</label>`)}</fieldset>
       <fieldset><legend>Background color</legend>${colors.map(color => html`<input type="radio" title=${color} aria-label=${color} name="color" value=${color} class=${color} .checked=${color === (board?.color ?? 'teal')}>`)}</fieldset>
-      <label>Background image<input name="background" placeholder="/local/board.jpg or https://..." maxlength="2048" pattern="(?:/local/|https://).+" .value=${board?.background ?? ''}></label>`;
+      <label>Background image URL<input name="background" placeholder="/local/board.jpg or https://..." maxlength="2048" pattern="(?:/local/|https://).+" .value=${uploaded ? '' : board?.background ?? ''}></label>
+      <label>Or upload an image<input type="file" name="upload" accept="image/jpeg,image/png,image/webp"></label>
+      ${uploaded ? html`<label class="person"><input type="checkbox" name="keepUpload" checked>Keep current upload unless replaced</label>` : nothing}
+      <div class=${`preview ${board?.color ?? 'teal'}`}><img alt="" referrerpolicy="no-referrer" src=${board?.background || nothing}
+        style=${`opacity:${(board?.opacity ?? 25)/100};filter:blur(${board?.blur ?? 0}px)`}></div>
+      <div class="pair"><label>Opacity<input type="range" name="opacity" min="0" max="100" .value=${String(board?.opacity ?? 25)}></label>
+        <label>Blur<input type="range" name="blur" min="0" max="24" .value=${String(board?.blur ?? 0)}></label></div></div>`;
+  }
+
+  private async download(file:Named, preview = false) {
+    const editor = this.editor;
+    if (preview && this.photo?.id === file.id) {
+      this.releasePreview();
+      return;
+    }
+    try {
+      const {data} = await this.api.callApi<{data:string}>('GET', `${endpoint}?file=${file.id}`);
+      if (!editor || editor !== this.editor) return;
+      const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+      if (preview) {
+        this.releasePreview();
+        this.photo = {id:file.id, url:URL.createObjectURL(new Blob([bytes]))};
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}));
+      link.download = file.name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch { this.error = 'Could not download the attachment.'; }
+  }
+
+  private collaboration(task?:Task, readOnly = false) {
+    return html`<fieldset><legend>Attachments</legend>
+      ${task?.files?.map(file => html`<div class="file">
+        <button type="button" @click=${() => this.download(file)}>${icon(Paperclip)} ${file.name}</button>
+        ${/\.(png|jpe?g|webp|gif|avif)$/i.test(file.name) ? html`<button type="button" @click=${() => this.download(file,true)}>${this.photo?.id === file.id ? 'Hide' : 'View'}</button>` : nothing}
+        ${readOnly ? nothing : html`<label class="person"><input type="checkbox" name="removeFile" value=${file.id}>Remove</label>`}
+      </div>${this.photo?.id === file.id ? html`<img class="photo" alt=${file.name} src=${this.photo.url} @error=${() => this.error = 'Cannot preview this photo. Download it to open it.'}>` : nothing}`)}
+      ${readOnly ? nothing : html`<label>Add file or photo (5 MB max, one per save)<input type="file" name="file"></label>`}
+      </fieldset><fieldset><legend>Comments</legend>
+      ${task?.comments?.map(comment => html`<div class="comment"><strong>${comment.author}</strong> ${new Date(comment.at).toLocaleString()}<div>${comment.text}</div></div>`)}
+      ${readOnly ? nothing : html`<label>Add comment<textarea name="comment" maxlength="2000" rows="2"></textarea></label>`}</fieldset>`;
   }
 
   private labelPicker(task?:Task) {
@@ -361,6 +523,14 @@ class KanbanHome extends LitElement {
 
   private dialog({ kind, item, column }: Editor) {
     const task = item as Task | undefined;
+    const lane = item as Column | undefined;
+    if (kind === 'task' && task && (this.board?.locked || task.archived)) {
+      return html`<dialog @cancel=${() => this.editor = undefined}><form>
+        <header><h2>${task.name}</h2><button type="button" title="Close" @click=${() => this.editor = undefined}>${icon(X)}</button></header>
+        <div class="comment">${task.description}</div>${this.tags(task)}
+        ${task.checklist?.map(step => html`<label class="person"><input disabled type="checkbox" .checked=${step.done}>${step.name}</label>`)}
+        ${this.collaboration(task,true)}${this.notice()}</form></dialog>`;
+    }
     const people = new Set([...Object.keys(this.api.states).filter(key => key.startsWith('person.')), ...(task?.people ?? [])]);
     const title = `${item ? 'Edit' : 'New'} ${kind}`;
     return html`<dialog aria-label=${title} @cancel=${(event: Event) => { event.preventDefault(); if (!this.busy) this.editor = undefined; }}>
@@ -368,11 +538,16 @@ class KanbanHome extends LitElement {
         <header><h2>${title}</h2><button type="button" title="Close" ?disabled=${this.busy} @click=${() => this.editor = undefined}>${icon(X)}</button></header>
         <label>${kind === 'task' ? 'Title' : 'Name'}<input autofocus required pattern=".*\\S.*" maxlength="150" name="name" .value=${item?.name ?? ''}></label>
         ${kind === 'board' ? this.appearance(item as Board | undefined) : nothing}
-        ${kind === 'column' ? html`<label class="person"><input name="done" type="checkbox" .checked=${item ? completed(item as Column) : false}>Completed column</label>` : nothing}
+        ${kind === 'column' ? html`<fieldset><legend>Column color</legend>
+          ${colors.map(color => html`<input type="radio" name="color" aria-label=${color} title=${color} class=${color} value=${color} .checked=${lane?.color === color}>`)}</fieldset>
+          <label>Column icon<select name="icon"><option value="">Automatic</option>${Object.keys(symbols).map(key => html`<option ?selected=${lane?.icon === key}>${key}</option>`)}</select></label>
+          <label class="person"><input name="done" type="checkbox" .checked=${lane ? completed(lane) : false}>Completed column</label>
+          ${lane?.tasks.some(task => task.archived) ? html`<small>Restore archived tasks before changing this to an open column.</small>` : nothing}` : nothing}
         ${kind === 'task' ? html`
           <label>Description<textarea rows="3" maxlength="10000" name="description" .value=${task?.description ?? ''}></textarea></label>
           ${this.checklist()}
           ${this.labelPicker(task)}
+          ${this.collaboration(task)}
           <label>Column<select name="column">${this.board!.columns.map(current => html`<option value=${current.id} ?selected=${current.id === column?.id}>${current.name}</option>`)}</select></label>
           <div class="pair"><label>Priority<select name="priority">${['Low','Medium','High'].map(level => html`<option ?selected=${level === (task?.priority ?? 'Medium')}>${level}</option>`)}</select></label>
           <label>Due date<input type="date" name="due" .value=${task?.due ?? this.editor?.due ?? ''}></label></div>
@@ -405,13 +580,27 @@ class KanbanHome extends LitElement {
     });
   }
 
+  private archive(task?:Task) {
+    if (!task && !confirm('Archive all completed tasks on this board, including filtered tasks?')) return;
+    void this.save((_, board) => {
+      for (const column of board.columns.filter(completed)) {
+        for (const current of column.tasks) {
+          if (!task || current.id === task.id) current.archived = !task?.archived;
+        }
+      }
+    });
+  }
+
+  private late(task:Task, column:Column) {
+    return !completed(column) && !!task.due && task.due < new Date().toLocaleDateString('sv-SE', {timeZone:this.api.config?.time_zone});
+  }
+
   private startPress(start: PointerEvent, task: Task, column: Column) {
     this.cancelPress?.();
     if (!start.isPrimary || start.button !== 0 || this.busy) return;
     this.skipTaskClick = false;
-    this.revealed = '';
+    if (this.board?.locked) return;
     const card = start.currentTarget as HTMLButtonElement;
-    let swiping = false;
     const controller = new AbortController();
     const options = { signal: controller.signal, capture: true };
     const timer = window.setTimeout(() => card.setAttribute('data-held', ''), 750);
@@ -421,25 +610,13 @@ class KanbanHome extends LitElement {
       window.clearTimeout(timer);
       controller.abort();
       card.removeAttribute('data-held');
-      card.removeAttribute('data-swipe');
       this.cancelPress = undefined;
       this.requestUpdate();
       this.skipTaskClick = true;
     };
     this.cancelPress = cancel;
     window.addEventListener('pointermove', event => {
-      if (!moved(event)) return;
-      const distance = event.clientX - start.clientX;
-      if (event.pointerId !== start.pointerId || start.pointerType !== 'touch' ||
-          (!swiping && event.timeStamp - start.timeStamp >= 180) ||
-          Math.abs(distance) < Math.abs(event.clientY - start.clientY) * 1.5) {
-        cancel();
-        return;
-      }
-      swiping = true;
-      window.clearTimeout(timer);
-      if (Math.abs(distance) < 64 || (distance > 0 && completed(column))) card.removeAttribute('data-swipe');
-      else card.dataset.swipe = distance > 0 ? 'Complete' : 'Edit or delete';
+      if (moved(event)) cancel();
     }, options);
     window.addEventListener('pointercancel', cancel, options);
     window.addEventListener('pointerdown', cancel, options);
@@ -448,13 +625,6 @@ class KanbanHome extends LitElement {
     window.addEventListener('pointerup', event => {
       const held = card.hasAttribute('data-held');
       cancel();
-      if (swiping && event.pointerId === start.pointerId && !this.busy && !this.dragging) {
-        const distance = event.clientX - start.clientX;
-        if (Math.abs(distance) < Math.abs(event.clientY - start.clientY) * 1.5) return;
-        if (distance >= 64) this.complete(task, column);
-        else if (distance <= -64) this.revealed = task.id;
-        return;
-      }
       if (moved(event) || this.busy) return;
       this.skipTaskClick = held;
       if (held) this.deleteItem({kind:'task', item:task, column});
@@ -465,37 +635,45 @@ class KanbanHome extends LitElement {
     const due = new Date(`${task.due}T00:00:00`);
     const steps = task.checklist ?? [];
     const count = steps.filter(step => step.done).length;
-    const edit = () => { this.revealed = ''; this.editor = {kind:'task', item:task, column}; };
-    return html`<div class="task-row" data-task=${task.id}><button class="task"
+    const edit = () => this.editor = {kind:'task' as const, item:task, column};
+    const late = this.late(task,column);
+    return html`<div class="task-row" ?data-late=${late} data-task=${task.id}>
+    <span class="task-grip" ?hidden=${this.board?.locked} title="Drag task">${icon(GripVertical)}</span>
+    <button class="task"
       @pointerdown=${(event: PointerEvent) => this.startPress(event, task, column)}
       @contextmenu=${(event: MouseEvent) => { if (this.cancelPress) event.preventDefault(); }}
       @click=${(event: MouseEvent) => {
         if (!event.detail || !this.skipTaskClick) edit();
       }}>
       <span class="schedule"><span class=${`priority ${task.priority}`}>${task.priority}</span>
+        ${late ? html`<span class="danger">Overdue</span>` : nothing}
+        ${task.files?.length ? html`<span>${icon(Paperclip)} ${task.files.length}</span>` : nothing}
+        ${task.comments?.length ? html`<span>${icon(MessageSquare)} ${task.comments.length}</span>` : nothing}
         ${!completed(column) && task.repeat ? html`<span>${icon(Repeat)} ${task.repeat}</span>` : nothing}
         ${!completed(column) && task.reminder ? html`<span>${icon(Bell)} ${task.reminder}</span>` : nothing}</span>
       <strong>${task.name}</strong>${task.description ? html`<span class="description">${task.description}</span>` : nothing}
       ${this.tags(task)}
       ${steps.length ? html`<span class="progress"><progress aria-label="Checklist" max=${steps.length} value=${count}></progress>${count}/${steps.length}</span>` : nothing}
-      ${task.due || task.people.length ? html`<footer>${task.due ? html`<time class=${!completed(column) && due.getTime() < new Date().setHours(0,0,0,0) ? 'danger' : ''} datetime=${task.due}>${icon(CalendarDays)}${due.toLocaleDateString(undefined, {month:'short',day:'numeric',year: due.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined})}</time>` : nothing}
+      ${task.due || task.people.length ? html`<footer>${task.due ? html`<time class=${late ? 'danger' : ''} datetime=${task.due}>${icon(CalendarDays)}${due.toLocaleDateString(undefined, {month:'short',day:'numeric',year: due.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined})}</time>` : nothing}
       <span class="faces" title=${task.people.map(key => this.person(key)).join(', ')}>${task.people.slice(0,3).map(key => {
         const picture = this.api.states[key]?.attributes.entity_picture;
         const name = this.person(key);
         return picture ? html`<img alt=${name} src=${picture}>` : html`<span aria-label=${name}>${name.split(' ').map(word => word[0]).join('').slice(0,2)}</span>`;
       })}${task.people.length > 3 ? `+${task.people.length - 3}` : nothing}</span></footer>` : nothing}
     </button>
-    ${this.revealed === task.id ? html`<div class="swipe-actions">
-      <button @click=${edit}>${icon(Pencil)} Edit</button>
-      <button class="danger" @click=${() => this.deleteItem({kind:'task', item:task, column})}>${icon(Trash2)} Delete</button>
-      <button title="Dismiss actions" @click=${() => this.revealed = ''}>${icon(X)}</button>
+    ${!this.board?.locked ? html`<div class="task-actions">
+      ${completed(column) ? html`<button @click=${() => this.archive(task)}>${icon(Archive)} Archive</button>` :
+        html`<button @click=${() => this.complete(task,column)}>${icon(CircleCheck)} Complete</button>`}
+      <button title="Edit task" @click=${edit}>${icon(Pencil)}</button>
+      <button title="Delete task" class="danger" @click=${() => this.deleteItem({kind:'task', item:task, column})}>${icon(Trash2)}</button>
     </div>` : nothing}</div>`;
   }
 
   private rows(rows:Row[]) {
     return html`<div class="records">${rows.length ? rows.map(({task,column}) => html`
-      <div class="record">
-        <button title=${completed(column) ? 'Completed' : 'Complete task'} ?disabled=${completed(column)} @click=${() => this.complete(task,column)}>${icon(CircleCheck)}</button>
+      <div class="record" ?data-late=${this.late(task,column)}>
+        ${task.archived ? html`<button title="Restore task" ?disabled=${this.board?.locked} @click=${() => this.archive(task)}>${icon(RotateCcw)} Restore</button>` :
+        html`<button title=${completed(column) ? 'Completed' : 'Complete task'} ?disabled=${completed(column) || this.board?.locked} @click=${() => this.complete(task,column)}>${icon(CircleCheck)}</button>`}
         <button class="summary" @click=${() => this.editor = {kind:'task',item:task,column}}>
           <strong>${task.name}</strong>${this.tags(task)}
           <span>${[column.name, task.priority, task.due, ...task.people.map(key => this.person(key))].filter(Boolean).join(' / ')}</span>
@@ -530,7 +708,7 @@ class KanbanHome extends LitElement {
           ${index+1}${entries.length ? html`<span>${entries.length}</span>` : nothing}</button>`;
       })}</div>
       <header><h3>${selected.toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})}</h3>
-        <button ?disabled=${!column} @click=${() => this.editor = {kind:'task',column,due:this.day}}>${icon(Plus)} Add task</button></header>
+        <button ?disabled=${!column || this.board?.locked} @click=${() => this.editor = {kind:'task',column,due:this.day}}>${icon(Plus)} Add task</button></header>
       ${this.rows(byDate.get(this.day) ?? [])}
       ${byDate.has('') ? html`<details><summary>No due date (${byDate.get('')!.length})</summary>${this.rows(byDate.get('')!)}</details>` : nothing}</div>`;
   }
@@ -542,10 +720,14 @@ class KanbanHome extends LitElement {
         ${icon(History)}<div><strong>${entry.actor}</strong> ${entry.action} <strong>${entry.name}</strong> · ${entry.column}
         <time datetime=${entry.at}>${new Date(entry.at).toLocaleString()}</time></div></div>`) : html`<p>No activity yet</p>`}</div>`;
     }
-    const rows = board.columns.flatMap(column => column.tasks.filter(task => !this.filter || task.people.includes(this.filter)).map(task => ({column,task})));
+    const rows = board.columns.flatMap(column => column.tasks.filter(task => !!task.archived === (this.view === 'Archive') &&
+      (!this.hideDone || this.view === 'Archive' || !completed(column)) &&
+      (!this.filter || task.people.includes(this.filter))).map(task => ({column,task})));
+    if (this.view === 'Archive') return html`<button class="add" ?disabled=${board.locked || !board.columns.some(c => completed(c) && c.tasks.some(t => !t.archived))}
+      @click=${() => this.archive()}>${icon(Archive)} Archive all completed tasks</button>${this.rows(rows)}`;
     const column = board.columns.find(current => !completed(current)) ?? board.columns[0];
     if (this.view === 'Calendar') return this.calendar(rows, column);
-    return html`<button class="add" ?disabled=${!column} @click=${() => this.editor = {kind:'task',column}}>${icon(Plus)} Add task</button>
+    return html`<button class="add" ?disabled=${!column || board.locked} @click=${() => this.editor = {kind:'task',column}}>${icon(Plus)} Add task</button>
       ${this.rows(rows.sort((left,right) => (left.task.due || 'z').localeCompare(right.task.due || 'z')))}`;
   }
 
@@ -556,12 +738,43 @@ class KanbanHome extends LitElement {
     this.collapsed = next;
   }
 
+  private wallpaperLoaded(event:Event) {
+    const image = event.target as HTMLImageElement;
+    image.hidden = false;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    try {
+      context.drawImage(image, 0, 0, 1, 1);
+      const [r,g,b] = context.getImageData(0,0,1,1).data;
+      image.dataset.tone = 0.2126*r + 0.7152*g + 0.0722*b < 128 ? 'dark' : 'light';
+    } catch (error) {
+      // Cross-origin images cannot be sampled; keep opaque theme surfaces.
+      if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+      delete image.dataset.tone;
+    }
+  }
+
+  private snapColumn(event:TouchEvent) {
+    const lanes = event.currentTarget as HTMLElement;
+    const start = this.swipeStart;
+    this.swipeStart = undefined;
+    if (start === undefined || this.dragging || event.touches.length || lanes.scrollWidth <= lanes.clientWidth) return;
+    const distance = lanes.scrollLeft - start;
+    if (Math.abs(distance) < 8) return;
+    const page = Math.round(start / lanes.clientWidth) + (Math.abs(distance) > 55 ? Math.sign(distance) : 0);
+    requestAnimationFrame(() => lanes.scrollTo({left:page * lanes.clientWidth, behavior:'smooth'}));
+  }
+
   render() {
     const board = this.board;
     const mine = this.api && this.myPerson;
     const people = this.api ? Object.keys(this.api.states).filter(key => key.startsWith('person.') && key !== mine) : [];
     return html`<main class=${board?.color ?? 'neutral'}>
-      ${board?.background ? html`<img class="wallpaper" alt="" referrerpolicy="no-referrer" src=${board.background} @error=${(event:Event) => (event.target as HTMLImageElement).hidden = true} @load=${(event:Event) => (event.target as HTMLImageElement).hidden = false}>` : nothing}
+      ${board?.background ? html`<img class="wallpaper" alt="" referrerpolicy="no-referrer" src=${board.background}
+        style=${`opacity:${(board.opacity ?? 25)/100};filter:blur(${board.blur ?? 0}px)`}
+        @error=${(event:Event) => (event.target as HTMLImageElement).hidden = true} @load=${this.wallpaperLoaded}>` : nothing}
       <header class="bar">
         ${this.narrow ? html`<button title="Menu" @click=${() => this.dispatchEvent(new CustomEvent('hass-toggle-menu', {bubbles:true, composed:true}))}>${icon(Menu)}</button>` : nothing}
         <b>${icon(Columns3)} Kanban Home</b>
@@ -571,25 +784,40 @@ class KanbanHome extends LitElement {
       ${!this.editor ? this.notice() : nothing}
       ${board ? html`<div class="tools" ?inert=${this.busy}>
         <label class="switch">${icon(symbols[board.icon ?? 'board'])}<strong>${board.name}</strong>${icon(ChevronDown)}<select aria-label="Board" @change=${(event: Event) => this.selected = (event.target as HTMLSelectElement).value}>${this.snapshot!.boards.map(current => html`<option value=${current.id} ?selected=${current === board}>${current.name}</option>`)}</select></label>
-        <button title="Edit board" @click=${() => this.editor = {kind:'board', item:board}}>${icon(Pencil)}</button>
-        <button class="primary" @click=${() => this.editor = {kind:'column'}}>${icon(Plus)} Add column</button>
+        <button title=${board.locked ? 'Unlock board' : 'Lock board'} @click=${() => {
+          if (board.locked && !confirm(`Unlock "${board.name}" for everyone?`)) return;
+          void this.save((_, current) => current.locked = !current.locked);
+        }}>${icon(board.locked ? Lock : LockOpen)}${board.locked ? 'Locked' : ''}</button>
+        <button title="Edit board" ?hidden=${board.locked} @click=${() => this.editor = {kind:'board', item:board}}>${icon(Pencil)}</button>
+        <button class="primary" ?hidden=${board.locked} @click=${() => this.editor = {kind:'column'}}>${icon(Plus)} Add column</button>
       </div>
       <div class="filters" ?inert=${this.busy}><nav aria-label="Views">${Object.entries(views).map(([name,symbol]) => html`
-        <button title=${name} aria-label=${name} aria-pressed=${this.view === name} @click=${() => { this.view = name; this.revealed = ''; }}>${icon(symbol)}<span>${name}</span></button>`)}</nav>
+        <button title=${name} aria-label=${name} aria-pressed=${this.view === name} @click=${() => this.view = name}>${icon(symbol)}<span>${name}</span></button>`)}</nav>
+      ${this.view !== 'Archive' && this.view !== 'Activity' ? html`<button aria-pressed=${this.hideDone} @click=${() => this.hideDone = !this.hideDone}>
+        ${icon(this.hideDone ? ChevronRight : ChevronDown)}${this.hideDone ? 'Show done' : 'Hide done'}</button>` : nothing}
       <select ?hidden=${this.view === 'Activity'} aria-label="Filter by person" @change=${(event: Event) => this.filter = (event.target as HTMLSelectElement).value}>
         <option value="" ?selected=${!this.filter}>All tasks</option>
         <option value=${mine ?? 'unlinked'} ?disabled=${!mine} ?selected=${!!mine && this.filter === mine}>My tasks</option>
         ${people.map(key => html`<option value=${key} ?selected=${this.filter === key}>${this.person(key)}</option>`)}
       </select></div>
-      <div class="scroll" ?inert=${this.busy}>${this.view !== 'Board' ? this.alternate(board) : keyed(`${board.id}:${this.snapshot!.revision}:${this.redraw}:${this.filter}`, html`<div class="lanes">
-        ${board.columns.map(column => {
-          const visible = column.tasks.filter(task => !this.filter || task.people.includes(this.filter));
-          const folded = this.collapsed.has(column.id);
-          return html`<section><header><span class="grip" title="Drag column">${icon(GripVertical)}</span>${completed(column) ? icon(CircleCheck) : html`<i></i>`}<h3>${column.name}</h3><small>${visible.length}</small>
-          <button aria-expanded=${!folded} title=${`${folded ? 'Expand' : 'Collapse'} ${column.name}`} @click=${() => this.toggleColumn(column.id)}>${icon(folded ? ChevronRight : ChevronDown)}</button>
-          <button title="Edit column" @click=${() => this.editor = {kind:'column', item:column}}>${icon(Pencil)}</button></header>
+      <div class="scroll" ?inert=${this.busy}>${this.view !== 'Board' ? this.alternate(board) : keyed(`${board.id}:${this.snapshot!.revision}:${this.redraw}:${this.filter}`, html`<div class="lanes"
+        @touchstart=${(event:TouchEvent) => this.swipeStart = event.touches.length === 1 ? (event.currentTarget as HTMLElement).scrollLeft : undefined}
+        @touchend=${this.snapColumn}>
+        ${board.columns.map((column,index) => {
+          const visible = column.tasks.filter(task => !task.archived && (!this.filter || task.people.includes(this.filter)));
+          const folded = this.collapsed.has(column.id) || (this.hideDone && completed(column));
+          return html`<section><header class=${column.color ?? ''}><span class="grip" ?hidden=${board.locked} title="Drag column">${icon(GripVertical)}</span>${column.icon ? icon(symbols[column.icon]) : completed(column) ? icon(CircleCheck) : html`<i></i>`}<h3>${column.name}</h3><small>${visible.length}</small>
+          <span class="page">${index+1}/${board.columns.length}</span>
+          <button aria-expanded=${!folded} title=${`${folded ? 'Expand' : 'Collapse'} ${column.name}`} @click=${() => {
+            if (completed(column) && this.hideDone) {
+              this.hideDone = false;
+              if (!this.collapsed.has(column.id)) return;
+            }
+            this.toggleColumn(column.id);
+          }}>${icon(folded ? ChevronRight : ChevronDown)}</button>
+          <button title="Edit column" ?hidden=${board.locked} @click=${() => this.editor = {kind:'column', item:column}}>${icon(Pencil)}</button></header>
           <div class="tasks" ?hidden=${folded} data-id=${column.id}>${visible.map(task => this.card(task, column))}</div>
-          <button class="add" ?hidden=${folded} @click=${() => this.editor = {kind:'task', column}}>${icon(Plus)} Add task</button>
+          <button class="add" ?hidden=${folded || board.locked} @click=${() => this.editor = {kind:'task', column}}>${icon(Plus)} Add task</button>
         </section>`; })}</div>`)}</div>` : html`<p>${this.snapshot ? 'No boards yet' : this.error ? '' : 'Loading boards...'}</p>`}
       ${this.editor ? this.dialog(this.editor) : nothing}
     </main>`;

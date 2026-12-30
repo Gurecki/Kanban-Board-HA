@@ -57,7 +57,7 @@ class Notifications:
         url = "/kanban-home?" + urlencode({"board": board["id"]})
         token = uuid4().hex
         actions = []
-        if any(completed(column) for column in board["columns"]):
+        if not board.get("locked") and any(completed(column) for column in board["columns"]):
             actions.append({"action": f"KANBAN_DONE:{token}", "title": "Done"})
         actions.extend([
             {"action": f"KANBAN_SNOOZE:{token}", "title": "Snooze 15 min"},

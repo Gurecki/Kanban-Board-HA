@@ -1,6 +1,8 @@
+from base64 import b64decode
 from calendar import monthrange
 from copy import deepcopy
 from datetime import date, datetime, time, timedelta, timezone
+from re import fullmatch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -34,18 +36,43 @@ def validate(boards):
             yield item
 
     colors = ("teal", "blue", "rose", "gold", "neutral", "mint", "violet", "coral", "sky", "lime")
-    for board in items(boards, ("color", "columns"), 100, ("icon", "background")):
+    icons = ("board", "home", "garden", "shopping", "work", "heart", "star", "tools")
+    for board in items(boards, ("color", "columns"), 100, ("icon", "background", "opacity", "blur", "locked")):
         require(board["color"] in colors)
-        require(board.get("icon", "board") in ("board", "home", "garden", "shopping", "work", "heart", "star", "tools"))
+        require(board.get("icon", "board") in icons)
+        require(isinstance(board.get("locked", False), bool))
+        for field, maximum in (("opacity", 100), ("blur", 24)):
+            value = board.get(field, 0)
+            require(type(value) is int and 0 <= value <= maximum)
         image = board.get("background", "")
-        require(isinstance(image, str) and len(image) <= 2048 and "\\" not in image)
-        if image:
+        require(isinstance(image, str))
+        if image.startswith("data:image/jpeg;base64,"):
+            require(len(image) <= 350000)
+            jpeg = b64decode(image.split(",", 1)[1], validate=True)
+            require(jpeg.startswith(b"\xff\xd8\xff") and jpeg.endswith(b"\xff\xd9"))
+        elif image:
+            require(len(image) <= 2048 and "\\" not in image)
             parts = urlsplit(image)
             require(image.startswith("/local/") or (parts.scheme == "https" and parts.hostname and not parts.username))
-        for column in items(board["columns"], ("tasks",), 50, ("done",)):
+        for column in items(board["columns"], ("tasks",), 50, ("done", "color", "icon")):
             require(isinstance(column.get("done", False), bool))
+            require(column.get("color", "") in ("", *colors) and column.get("icon", "") in ("", *icons))
             for task in items(column["tasks"], ("description", "priority", "due", "people"), 1000,
-                              ("repeat", "reminder", "checklist", "labels")):
+                              ("repeat", "reminder", "checklist", "labels", "archived", "comments", "files")):
+                require(isinstance(task.get("archived", False), bool))
+                require(not task.get("archived") or completed(column))
+                comments = task.get("comments", [])
+                require(isinstance(comments, list) and len(comments) <= 500)
+                for comment in comments:
+                    require(isinstance(comment, dict) and comment.keys() == {"author", "at", "text"})
+                    require(all(isinstance(value, str) and value.strip() for value in comment.values()))
+                    require(len(comment["text"]) <= 2000)
+                files = task.get("files", [])
+                require(isinstance(files, list) and len(files) <= 30)
+                for file in files:
+                    require(isinstance(file, dict) and file.keys() == {"id", "name"})
+                    require(isinstance(file["id"], str) and fullmatch("[0-9a-f]{32}", file["id"]))
+                    require(isinstance(file["name"], str) and 0 < len(file["name"]) <= 255)
                 labels = task.get("labels", [])
                 require(isinstance(labels, list) and len(labels) <= 12)
                 for label in labels:
@@ -93,6 +120,8 @@ def activity(state, boards, actor):
         old = before.get(key)
         if not old:
             action = 'created'
+        elif bool(task.get("archived")) != bool(old[2].get("archived")):
+            action = 'archived' if task.get("archived") else 'restored'
         elif completed(column) and not completed(old[1]):
             action = 'completed'
         elif old[1]['id'] != column['id']:
@@ -127,6 +156,8 @@ def apply_recurrence(previous, boards):
         source = next((item for item in board["columns"] if item["id"] == old_column["id"] and not completed(item)), None)
         require(source is not None)
         following = deepcopy(task)
+        following.pop("files", None)
+        following.pop("comments", None)
         following.update(id=uuid4().hex, due=next_due(task["due"], task["repeat"]))
         for step in following.get("checklist", []):
             step["done"] = False

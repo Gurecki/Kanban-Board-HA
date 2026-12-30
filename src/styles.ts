@@ -4,7 +4,16 @@ export const styles = css`
   :host { display:block; height:100%; font: 15px/1.4 'Segoe UI', sans-serif; color:var(--primary-text-color,#192f36); --paper:var(--card-background-color, #fff); --muted:var(--secondary-text-color,#546771); --line:var(--divider-color,#dce4e6); }
   * { box-sizing:border-box; letter-spacing:0 }
   .mint { --accent:#21a968 } .violet { --accent:#9160ca } .coral { --accent:#ea7349 } .sky { --accent:#269fc3 } .lime { --accent:#86ad25 }
-  main { position:relative; isolation:isolate }
+  main { position:relative; isolation:isolate; overflow:hidden }
+  .appearance { display:contents }
+  .preview { height:120px; overflow:hidden; border-radius:8px; background:color-mix(in srgb,var(--accent) 8%,var(--primary-background-color,#f8fafb)) }
+  .preview img { width:100%; height:100%; object-fit:cover }
+  .preview img:not([src]) { display:none }
+  .file { display:flex; align-items:center; justify-content:space-between }
+  .photo { width:100%; max-height:45dvh; object-fit:contain }
+  .file button,.comment { overflow-wrap:anywhere; min-width:0; text-align:left }
+  .comment { white-space:pre-wrap; padding:8px 0; border-bottom:1px solid var(--line) }
+  .file label { flex:none }
   .wallpaper { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:.25; z-index:-1; pointer-events:none }
   .switch svg:first-child { width:24px; height:24px }
   .symbol { position:relative; display:inline-grid; place-items:center; width:44px; height:44px; cursor:pointer }
@@ -27,6 +36,20 @@ export const styles = css`
   button:hover { background:color-mix(in srgb,currentColor 7%,transparent) } button:disabled { opacity:.55; cursor:wait }
   .primary { background:#08766d; color:white; padding:10px 16px; margin-left:auto; flex:none } .primary:hover { background:#065e57 }
   .tools { padding:24px var(--pad) 18px }
+  main:has(.wallpaper) :is(.tools,.filters,section header[class=""],.add,[role=alert]) { background:var(--paper) }
+  main:has(.wallpaper) .filters { margin-bottom:10px }
+  .wallpaper[data-tone=dark]:not([hidden]) ~ .tools { background:#101820d9; color:white }
+  .wallpaper[data-tone=light]:not([hidden]) ~ .tools { background:#ffffffd9; color:#111 }
+  .switch select { color:var(--primary-text-color,#192f36) }
+  .page { display:none; font-size:12px }
+  section header { padding:4px 8px; border-radius:8px }
+  main section header[class]:not([class=""]) { background:var(--accent); color:black; color:contrast-color(var(--accent)) }
+  section header:is(.blue,.violet) { --header-text:white }
+  @supports not (color:contrast-color(red)) {
+    main section header[class]:not([class=""]) { color:var(--header-text,black) }
+  }
+  section header[class]:not([class=""]) .grip { color:inherit }
+  section header[class]:not([class=""]) small { background:transparent }
   [hidden] { display:none !important }
   .filters { padding:0 var(--pad) 14px; display:flex; align-items:center; gap:8px; flex-wrap:wrap }
   .filters select { width:min(200px,100%); flex:1; max-width:200px; margin:0; min-height:44px }
@@ -61,13 +84,12 @@ export const styles = css`
   .tasks:not(:has(.task)) { border:1px dashed var(--muted); border-radius:6px; opacity:.5 }
   .task { width:100%; flex-direction:column; align-items:flex-start; text-align:left; background:var(--paper); border:1px solid var(--line); padding:16px; border-radius:8px; box-shadow:0 2px 3px #15373909; overflow-wrap:anywhere; cursor:grab; animation:appear .16s ease-out }
   .task:hover { background:var(--paper); border-color:var(--accent) } .sortable-ghost { opacity:.35 }
-  .task { position:relative; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; touch-action:pan-y pinch-zoom }
+  .task { position:relative; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; touch-action:pan-x pan-y pinch-zoom }
   .task-row { min-width:0 }
-  .swipe-actions { display:flex; justify-content:flex-end; flex-wrap:wrap }
-  .swipe-actions button { min-height:44px }
-  .swipe-actions button.danger { color:var(--error-color,#bd3144) }
-  .task[data-swipe]::after { content:attr(data-swipe); position:absolute; inset:0; display:grid; place-items:center; background:#08766d; color:white; border-radius:inherit; pointer-events:none }
-  .task[data-swipe="Edit or delete"]::after { background:#365574 }
+  .task-actions { display:flex; justify-content:flex-end; background:var(--paper); border-radius:0 0 8px 8px }
+  .task-row:has(.task-actions) .task { border-radius:8px 8px 0 0 }
+  .task-actions button:first-child { margin-right:auto }
+  [data-late] { border-left:4px solid var(--error-color,#bd3144); border-radius:8px }
   .task[data-held]::after { content:'Release to delete'; position:absolute; inset:0; display:grid; place-items:center; background:#99263b; color:white; border-radius:inherit; pointer-events:none }
   .task strong { font-size:16px } .description { font-weight:400; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
   .description,time,.add,section button:not(.task) { color:var(--muted) }
@@ -87,10 +109,17 @@ export const styles = css`
   input[type=radio] { appearance:none; display:inline-block; background:var(--accent); width:30px; height:30px; border-radius:50%; margin:10px 12px 0 3px; cursor:pointer } input:checked { outline:2px solid currentColor; outline-offset:2px }
   .danger,[role=alert] { color:var(--error-color,#bd3144) } [role=alert],p { padding:12px var(--pad) }
   @keyframes appear { from { opacity:.5; transform:translateY(3px) } }
-  :host { container-type:inline-size; min-width:0 }
+  :host { container-type:inline-size; min-width:0; min-height:0; max-height:100dvh }
+  .task-grip { display:none }
+  @media (any-pointer:coarse) {
+    .task-row { position:relative }
+    .task-grip { position:absolute; top:0; right:0; z-index:1; display:grid; place-items:center; width:44px; height:44px; touch-action:none; color:var(--muted); cursor:grab }
+    .task { cursor:pointer }
+    .task .schedule { padding-right:32px }
+  }
   @container (max-width:640px) {
     nav button span { display:none }
-    .filters select { padding:5px; font-size:14px }
+    .filters select { padding:5px; font-size:14px; flex-basis:110px }
     .filters { gap:5px }
     nav button { padding:4px; gap:0 }
     .switch svg:first-child { width:17px; height:17px }
@@ -106,9 +135,10 @@ export const styles = css`
     .switch { font-size:20px; gap:4px }
     .primary { padding-inline:12px }
     .scroll { padding-bottom:calc(24px + env(safe-area-inset-bottom)); overscroll-behavior-y:contain }
-    .lanes { flex-flow:column nowrap; align-items:stretch; gap:16px }
-    section { flex:none; max-width:none }
-    section + section { border-top:1px solid var(--line); padding-top:8px }
+    .scroll:has(.lanes) { padding:0; min-height:0; overflow:hidden }
+    .lanes { flex-flow:row nowrap; align-items:stretch; height:100%; gap:0; overflow-x:auto; scroll-snap-type:x mandatory; overscroll-behavior-x:contain }
+    section { flex:0 0 100%; max-width:none; overflow-y:auto; scroll-snap-align:start; scroll-snap-stop:always; padding:0 var(--pad) calc(24px + env(safe-area-inset-bottom)) }
+    .page { display:inline }
     section header { margin-bottom:4px; gap:6px }
     section header button { margin-right:-8px }
     .tasks { gap:10px }

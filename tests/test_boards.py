@@ -1,4 +1,7 @@
 import asyncio
+from base64 import b64encode
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import sys
 import unittest
 from datetime import datetime
@@ -17,6 +20,10 @@ class View:
 class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.hass = Mock(data={})
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.hass.config.path = lambda *parts: str(Path(folder.name, *parts))
+        self.hass.async_add_executor_job = asyncio.to_thread
         self.hass.http.async_register_static_paths = AsyncMock()
         self.store = Mock(async_load=AsyncMock(return_value=None), async_save=AsyncMock())
         self.reminders = Mock(async_load=AsyncMock(return_value=None), async_save=AsyncMock())
@@ -28,6 +35,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules, {
             'homeassistant': Mock(), 'homeassistant.components': components,
             'homeassistant.components.http': Mock(HomeAssistantView=View),
+            'homeassistant.components.conversation.agent_manager': Mock(get_agent_manager=lambda hass: hass.manager),
             'homeassistant.exceptions': Mock(ServiceValidationError=ValueError),
             'homeassistant.helpers.event': Mock(),
             'homeassistant.helpers.storage': Mock(Store=Mock(side_effect=[self.store, self.reminders])),
@@ -65,6 +73,93 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 200)
         self.assertEqual([(row['action'], row['actor']) for row in result['activity']],
                          [('completed', 'Alex'), ('moved', 'Alex'), ('created', 'Alex')])
+
+    async def test_uploaded_background_replacement(self):
+        board = self.data['boards'][0]
+        prefix = 'data:image/jpeg;base64,'
+        for invalid in (prefix + '!', prefix + 'YWJj', prefix + 'A' * 350000, 'data:image/svg+xml,<svg/>'):
+            board['background'] = invalid
+            self.assertEqual((await self.post())[0], 400)
+        board['background'] = prefix + '/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=='
+        status, saved = await self.post()
+        self.assertEqual(status, 200)
+        self.assertEqual(saved['boards'][0]['background'], board['background'])
+        self.data['revision'] = saved['revision']
+        board['background'] = 'https://example.org/new.jpg'
+        self.assertEqual((await self.post())[0], 200)
+        self.assertNotIn(prefix, str(self.store.async_save.await_args.args[0]))
+
+    async def test_lock_requires_separate_unlock(self):
+        board = self.data["boards"][0]
+        board["locked"] = True
+        status, saved = await self.post()
+        self.assertEqual(status, 200)
+        self.data["revision"] = saved["revision"]
+        self.data["boards"] = []
+        self.assertEqual((await self.post())[0], 400)
+        self.data["boards"] = [board]
+        with self.assertRaisesRegex(ValueError, "locked"):
+            await self.view.action(Mock(service="create_task", data={"board": board["id"]}))
+        board["locked"] = False
+        board["blur"] = 10
+        self.assertEqual((await self.post())[0], 400)
+        del board["blur"]
+        self.assertEqual((await self.post())[0], 200)
+
+    async def test_private_files_comments_and_archive(self):
+        self.data.update(taskId="task", comment="Ready", upload={"name": "photo.png", "data": "YWJj"})
+        status, saved = await self.post()
+        self.assertEqual(status, 200)
+        self.data = deepcopy(saved)
+        columns = self.data["boards"][0]["columns"]
+        task = columns[0]["tasks"].pop()
+        self.assertEqual(task["comments"][0]["author"], "Alex")
+        key = task["files"][0]["id"]
+        request = Mock(query={"file": key})
+        self.assertEqual(await self.view.get(request), (200, {"data": "YWJj"}))
+        task["comments"][0]["author"] = "Other"
+        task["archived"] = True
+        columns[-1]["tasks"].append(task)
+        self.assertEqual((await self.post())[0], 400)
+        task["comments"][0]["author"] = "Alex"
+        status, saved = await self.post()
+        self.assertEqual(status, 200)
+        self.assertEqual((await self.view.get(request))[0], 200)
+        self.data["revision"] = saved["revision"]
+        columns[-1]["tasks"].clear()
+        self.assertEqual((await self.post())[0], 200)
+        self.assertEqual((await self.view.get(request))[0], 404)
+        self.assertFalse((self.view.files.folder / key).exists())
+
+    async def test_file_limit_and_failed_save_cleanup(self):
+        self.data.update(taskId="task", upload={"name": "file", "data": b64encode(bytes(5242881)).decode()})
+        self.assertEqual((await self.post())[0], 400)
+        self.data["upload"]["data"] = b64encode(bytes(5242880)).decode()
+        self.store.async_save.side_effect = OSError("full")
+        with self.assertLogs(level="ERROR"):
+            self.assertEqual((await self.post())[0], 500)
+        self.assertEqual(list(self.view.files.folder.iterdir()), [])
+
+    async def test_assist_commands(self):
+        callbacks = {call.kwargs["sentences"][0]: call.kwargs["trigger_callback"]
+                     for call in self.hass.manager.register_trigger.call_args_list}
+        self.assertEqual(len(callbacks), 6)
+        user = Mock()
+        user.context.user_id = None
+        result = Mock(entities={"kanban_board": Mock(text="household"), "kanban_task": Mock(text="Wash car")})
+        add = callbacks["kanban {kanban_board} add {kanban_task}"]
+        finish = callbacks["kanban {kanban_board} zakończ {kanban_task}"]
+        listing = callbacks["kanban {kanban_board} pokaż zadania"]
+        self.assertEqual(await add(user, result), "Added Wash car.")
+        self.assertIn("Wash car", await listing(user, result))
+        self.assertIn("Ukończono", await finish(user, result))
+        self.assertNotIn("Wash car", await listing(user, result))
+        await add(user, result)
+        await add(user, result)
+        self.assertNotIn("Ukończono", await finish(user, result))
+        self.view.state["boards"][0]["locked"] = True
+        self.assertIn("locked", await add(user, result))
+        self.assertEqual(self.view.state["revision"], 4)
 
     async def test_move_and_reload(self):
         self.columns[1]['tasks'].append(self.columns[0]['tasks'].pop())

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,8 +11,10 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 
-from .model import activity, apply_recurrence, completed, initial_state, tasks_by_id, validate
+from .attachments import Attachments, file_ids
+from .model import activity, apply_recurrence, completed, initial_state, require, tasks_by_id, validate
 from .notifications import Notifications
+from .voice import register_voice
 
 DOMAIN = "kanban_home"
 CONF_SIDEBAR_TITLE = "sidebar_title"
@@ -28,6 +31,7 @@ class BoardView(HomeAssistantView):
     def __init__(self, hass):
         self.hass = hass
         self.store = Store(hass, 1, DOMAIN)
+        self.files = Attachments(hass)
         self.notifications = Notifications(hass, Store(hass, 1, DOMAIN + "_reminders"))
         self.state = None
         self.lock = asyncio.Lock()
@@ -35,7 +39,50 @@ class BoardView(HomeAssistantView):
     async def get(self, request):
         if self.state is None:
             return self.json_message("Integration disabled", 503)
+        if request is not None and "file" in request.query:
+            key = request.query["file"]
+            if key not in file_ids(self.state["boards"]):
+                return self.json_message("Unknown attachment", 404)
+            try:
+                content = await self.hass.async_add_executor_job(self.files.read, key)
+            except FileNotFoundError:
+                return self.json_message("Attachment missing", 404)
+            return self.json({"data": content})
         return self.json(self.state)
+
+    async def apply_edits(self, data, actor):
+        boards = data["boards"]
+        previous = self.state["boards"]
+        before = tasks_by_id(previous)
+        after = tasks_by_id(boards)
+        for key, (_, _, task) in after.items():
+            old = before[key][2] if key in before else {}
+            require(task.get("comments", []) == old.get("comments", []))
+            files = task.get("files", [])
+            require(all(file in old.get("files", []) for file in files))
+            require(len({file["id"] for file in files}) == len(files))
+        if "comment" in data or "upload" in data:
+            key = data.get("taskId")
+            require(isinstance(key, str) and key in after)
+            board, _, task = after[key]
+            require(not board.get("locked"))
+            if "comment" in data:
+                task.setdefault("comments", []).append({
+                    "author": actor, "at": datetime.now(timezone.utc).isoformat(), "text": data["comment"]
+                })
+        added = None
+        try:
+            if "upload" in data:
+                require(isinstance(data["upload"], dict))
+                added = await self.files.add(task, data["upload"])
+            for old in previous:
+                if old.get("locked"):
+                    current = next((b for b in boards if b["id"] == old["id"]), None)
+                    require(current is not None and {**current, "locked": True} == old)
+            await self.commit(boards, actor)
+        finally:
+            if added and added not in file_ids(self.state["boards"]):
+                await self.files.remove({added})
 
     async def post(self, request):
         try:
@@ -52,9 +99,9 @@ class BoardView(HomeAssistantView):
             if data["revision"] != self.state["revision"]:
                 return self.json_message("Board changed", 409)
             try:
-                await self.commit(boards, request['hass_user'].name or 'Home Assistant user')
+                await self.apply_edits(data, request['hass_user'].name or 'Home Assistant user')
             except (ValueError, OverflowError):
-                return self.json_message("Invalid task schedule", 400)
+                return self.json_message("Invalid edit or locked board", 400)
             except Exception:
                 logging.getLogger(__name__).exception("Failed to persist boards")
                 return self.json_message("Save failed", 500)
@@ -76,18 +123,19 @@ class BoardView(HomeAssistantView):
                "activity": activity(self.state, boards, actor)}
         await self.store.async_save(updated)
         self.state = updated
+        await self.files.remove(file_ids(previous) - file_ids(boards))
         self.hass.bus.async_fire("kanban_home_changed", {"revision": updated["revision"]})
         self.notifications.changed(previous, boards)
 
-    async def complete(self, key, event):
+    async def complete(self, key, event, fallback="Companion app"):
         boards = deepcopy(self.state["boards"])
         board, column, task = tasks_by_id(boards)[key]
         target = next((candidate for candidate in board["columns"] if completed(candidate)), None)
-        if target is None or completed(column):
+        if board.get("locked") or target is None or completed(column):
             return
         column["tasks"].remove(task)
         target["tasks"].append(task)
-        await self.commit(boards, await self.actor(event, 'Companion app'))
+        await self.commit(boards, await self.actor(event, fallback))
 
     async def action(self, call):
         def find(items, value):
@@ -102,6 +150,8 @@ class BoardView(HomeAssistantView):
             data = call.data
             boards = deepcopy(self.state["boards"])
             board = find(boards, data.get("board"))
+            if board.get("locked"):
+                raise ServiceValidationError("Board is locked")
             target = find(board["columns"], data.get("column"))
             if call.service == "create_task":
                 task = {"id": uuid4().hex, "name": data.get("title"),
@@ -111,6 +161,8 @@ class BoardView(HomeAssistantView):
                 for source in board["columns"]:
                     task = next((item for item in source["tasks"] if item["id"] == data.get("task_id")), None)
                     if task:
+                        if task.get("archived"):
+                            raise ServiceValidationError("Restore the archived task first")
                         source["tasks"].remove(task)
                         break
                 else:
@@ -143,6 +195,7 @@ async def async_setup_entry(hass, entry):
             state = initial_state()
             await view.store.async_save(state)
         validate(state["boards"])
+        await hass.async_add_executor_job(view.files.clean, None, file_ids(state["boards"]))
         view.state = state
     async with view.notifications.lock:
         view.notifications.options = entry.options
@@ -156,6 +209,7 @@ async def async_setup_entry(hass, entry):
 
     entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", handle_action))
     entry.async_on_unload(async_track_time_change(hass, check_reminders, second=0))
+    register_voice(hass, entry, view)
     await panel_custom.async_register_panel(
         hass, frontend_url_path=PANEL, webcomponent_name=PANEL,
         sidebar_title=entry.options.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE),
